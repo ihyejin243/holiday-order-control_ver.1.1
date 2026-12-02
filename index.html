@@ -9428,6 +9428,38 @@ module.exports = {
         ${renderActiveView()}
       </main>
 
+      <!-- 좌우 플로팅 협력사 전환 화살표 (2곳 이상 등록 시 1~5단계에서 표시) -->
+      ${(() => {
+        if (!project || STATE.activeModal || !['project', 'input', 'matching', 'review', 'export'].includes(STATE.activeTab)) return '';
+        const list = (project.supplierConfigs || []).filter(c => c.supplierCode);
+        if (list.length < 2) return '';
+        const curIdx = Math.max(0, list.findIndex(c => c.supplierCode === STATE.activeSupplierScope));
+        const prevCfg = list[(curIdx - 1 + list.length) % list.length];
+        const nextCfg = list[(curIdx + 1) % list.length];
+        const prevName = prevCfg ? (prevCfg.supplierName || prevCfg.supplierCode) : '';
+        const nextName = nextCfg ? (nextCfg.supplierName || nextCfg.supplierCode) : '';
+        return `
+          <button type="button" data-readonly-safe="true"
+            onclick="app.stepSupplierScope(-1)"
+            title="이전 협력사: ${escapeHtml(prevName)} (${((curIdx - 1 + list.length) % list.length) + 1}/${list.length})"
+            style="position:fixed; left:14px; top:50%; transform:translateY(-50%); z-index:40; width:46px; height:64px; border-radius:16px; border:1.5px solid var(--border); background:rgba(255,255,255,0.94); color:var(--text-main); box-shadow:0 4px 16px rgba(15,23,42,0.10); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; transition:all 0.15s;"
+            onmouseover="this.style.borderColor='var(--primary)'; this.style.color='var(--primary)'; this.style.background='#eff6ff'; this.style.boxShadow='0 6px 20px rgba(49,130,246,0.22)';"
+            onmouseout="this.style.borderColor='var(--border)'; this.style.color='var(--text-main)'; this.style.background='rgba(255,255,255,0.94)'; this.style.boxShadow='0 4px 16px rgba(15,23,42,0.10)';">
+            <span style="font-size:24px; font-weight:700; line-height:1;">‹</span>
+            <span style="font-size:10px; font-weight:700; opacity:0.75;">이전</span>
+          </button>
+          <button type="button" data-readonly-safe="true"
+            onclick="app.stepSupplierScope(1)"
+            title="다음 협력사: ${escapeHtml(nextName)} (${((curIdx + 1) % list.length) + 1}/${list.length})"
+            style="position:fixed; right:14px; top:50%; transform:translateY(-50%); z-index:40; width:46px; height:64px; border-radius:16px; border:1.5px solid var(--border); background:rgba(255,255,255,0.94); color:var(--text-main); box-shadow:0 4px 16px rgba(15,23,42,0.10); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; transition:all 0.15s;"
+            onmouseover="this.style.borderColor='var(--primary)'; this.style.color='var(--primary)'; this.style.background='#eff6ff'; this.style.boxShadow='0 6px 20px rgba(49,130,246,0.22)';"
+            onmouseout="this.style.borderColor='var(--border)'; this.style.color='var(--text-main)'; this.style.background='rgba(255,255,255,0.94)'; this.style.boxShadow='0 4px 16px rgba(15,23,42,0.10)';">
+            <span style="font-size:24px; font-weight:700; line-height:1;">›</span>
+            <span style="font-size:10px; font-weight:700; opacity:0.75;">다음</span>
+          </button>
+        `;
+      })()}
+
       <!-- 모달 -->
       ${renderModal()}
     `;
@@ -15748,7 +15780,7 @@ module.exports = {
     const onclickAttr = (el.getAttribute && el.getAttribute('onclick')) || '';
     const onchangeAttr = (el.getAttribute && el.getAttribute('onchange')) || '';
     const oninputAttr = (el.getAttribute && el.getAttribute('oninput')) || '';
-    const safeFnRe = /^app\.(switchTab|setSupplierScope|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
+    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
     if (onclickAttr && safeFnRe.test(onclickAttr.trim())) return true;
     if (onchangeAttr && safeFnRe.test(onchangeAttr.trim())) return true;
     if (oninputAttr && safeFnRe.test(oninputAttr.trim())) return true;
@@ -19283,6 +19315,18 @@ module.exports = {
       const cfg = getActiveScopeConfig(p);
       showToast(cfg ? `[${cfg.supplierName || cfg.supplierCode}] 전용 작업 공간으로 전환했습니다.` : '전체 통합 보기로 전환했습니다.', 'info');
       renderApp();
+    },
+    stepSupplierScope(delta) {
+      const p = getActiveProject();
+      if (!p) return;
+      const list = (p.supplierConfigs || []).filter(c => c.supplierCode);
+      if (list.length < 2) return;
+      const curIdx = Math.max(0, list.findIndex(c => c.supplierCode === STATE.activeSupplierScope));
+      const nextIdx = (curIdx + delta + list.length) % list.length;
+      const nextCfg = list[nextIdx];
+      if (nextCfg) {
+        this.setSupplierScope(nextCfg.supplierCode);
+      }
     },
     focusSupplierCard(supplierCode) {
       if (!supplierCode || STATE.activeSupplierScope === supplierCode) return;
