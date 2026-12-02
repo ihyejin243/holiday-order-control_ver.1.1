@@ -1725,6 +1725,25 @@ th.col-sticky-1, th.col-sticky-2 {
   transform: translateY(-1px);
 }
 
+
+/* 전 단계 공통 우측 체크리스트 사이드바 레이아웃 */
+.main-content.with-checklist-sidebar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 16px;
+  align-items: start;
+}
+
+.main-content-primary {
+  min-width: 0;
+}
+
+@media (max-width: 1120px) {
+  .main-content.with-checklist-sidebar {
+    grid-template-columns: 1fr;
+  }
+}
+
   </style>
 </head>
 <body>
@@ -7638,6 +7657,7 @@ module.exports = {
     showHolidayHelper: false,
     showPartialItemPanel: false,
     showProjectBasicInfo: false,
+    showChecklistSidebar: true,
     editingSupplierMeta: {},
     matrixShowExcludedByPartial: false,
     auditDetailsOpen: false,
@@ -9501,10 +9521,26 @@ module.exports = {
         </nav>
       ` : ''}
 
-      <!-- 메인 콘텐츠 -->
-      <main class="main-content">
-        ${renderActiveView()}
-      </main>
+      <!-- 메인 콘텐츠 (+ 전 단계 공통 우측 체크리스트 사이드바) -->
+      ${(() => {
+        const showGlobalSidebar = Boolean(project && ['home', 'project', 'input', 'matching', 'review', 'export'].includes(STATE.activeTab));
+        const sidebarOpen = showGlobalSidebar && STATE.showChecklistSidebar !== false;
+        const sideHtml = sidebarOpen ? renderGlobalChecklistSidebar(project, ws, steps) : '';
+        return `
+          <main class="main-content ${sidebarOpen ? 'with-checklist-sidebar' : ''}">
+            <div class="main-content-primary">
+              ${renderActiveView()}
+            </div>
+            ${sideHtml}
+          </main>
+          ${showGlobalSidebar && !sidebarOpen ? `
+            <button type="button" data-readonly-safe="true" onclick="app.toggleChecklistSidebar(true)"
+              style="position:fixed; right:14px; top:140px; z-index:45; padding:8px 12px; border-radius:12px; border:1.5px solid var(--primary-border); background:#ffffff; color:var(--primary); font-size:12px; font-weight:700; box-shadow:0 4px 14px rgba(15,23,42,0.12); cursor:pointer;">
+              ✅ 체크리스트 열기
+            </button>
+          ` : ''}
+        `;
+      })()}
 
       <!-- 좌우 플로팅 협력사 전환 화살표 (2곳 이상 등록 시 1~5단계에서 표시) -->
       ${(() => {
@@ -9520,20 +9556,20 @@ module.exports = {
           <button type="button" data-readonly-safe="true"
             onclick="app.stepSupplierScope(-1)"
             title="이전 협력사: ${escapeHtml(prevName)} (${((curIdx - 1 + list.length) % list.length) + 1}/${list.length})"
-            style="position:fixed; left:14px; top:50%; transform:translateY(-50%); z-index:40; width:46px; height:64px; border-radius:16px; border:1.5px solid var(--border); background:rgba(255,255,255,0.94); color:var(--text-main); box-shadow:0 4px 16px rgba(15,23,42,0.10); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; transition:all 0.15s;"
-            onmouseover="this.style.borderColor='var(--primary)'; this.style.color='var(--primary)'; this.style.background='#eff6ff'; this.style.boxShadow='0 6px 20px rgba(49,130,246,0.22)';"
-            onmouseout="this.style.borderColor='var(--border)'; this.style.color='var(--text-main)'; this.style.background='rgba(255,255,255,0.94)'; this.style.boxShadow='0 4px 16px rgba(15,23,42,0.10)';">
-            <span style="font-size:24px; font-weight:700; line-height:1;">‹</span>
-            <span style="font-size:10px; font-weight:700; opacity:0.75;">이전</span>
+            style="position:fixed; left:10px; top:50%; transform:translateY(-50%); z-index:40; width:40px; height:58px; border-radius:14px; border:1.5px solid var(--border); background:rgba(255,255,255,0.94); color:var(--text-main); box-shadow:0 4px 16px rgba(15,23,42,0.10); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; transition:all 0.15s;"
+            onmouseover="this.style.borderColor='var(--primary)'; this.style.color='var(--primary)'; this.style.background='#eff6ff';"
+            onmouseout="this.style.borderColor='var(--border)'; this.style.color='var(--text-main)'; this.style.background='rgba(255,255,255,0.94)';">
+            <span style="font-size:22px; font-weight:700; line-height:1;">‹</span>
+            <span style="font-size:9.5px; font-weight:700; opacity:0.75;">이전</span>
           </button>
           <button type="button" data-readonly-safe="true"
             onclick="app.stepSupplierScope(1)"
             title="다음 협력사: ${escapeHtml(nextName)} (${((curIdx + 1) % list.length) + 1}/${list.length})"
-            style="position:fixed; right:14px; top:50%; transform:translateY(-50%); z-index:40; width:46px; height:64px; border-radius:16px; border:1.5px solid var(--border); background:rgba(255,255,255,0.94); color:var(--text-main); box-shadow:0 4px 16px rgba(15,23,42,0.10); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; transition:all 0.15s;"
-            onmouseover="this.style.borderColor='var(--primary)'; this.style.color='var(--primary)'; this.style.background='#eff6ff'; this.style.boxShadow='0 6px 20px rgba(49,130,246,0.22)';"
-            onmouseout="this.style.borderColor='var(--border)'; this.style.color='var(--text-main)'; this.style.background='rgba(255,255,255,0.94)'; this.style.boxShadow='0 4px 16px rgba(15,23,42,0.10)';">
-            <span style="font-size:24px; font-weight:700; line-height:1;">›</span>
-            <span style="font-size:10px; font-weight:700; opacity:0.75;">다음</span>
+            style="position:fixed; right:10px; top:50%; transform:translateY(-50%); z-index:40; width:40px; height:58px; border-radius:14px; border:1.5px solid var(--border); background:rgba(255,255,255,0.94); color:var(--text-main); box-shadow:0 4px 16px rgba(15,23,42,0.10); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; transition:all 0.15s;"
+            onmouseover="this.style.borderColor='var(--primary)'; this.style.color='var(--primary)'; this.style.background='#eff6ff';"
+            onmouseout="this.style.borderColor='var(--border)'; this.style.color='var(--text-main)'; this.style.background='rgba(255,255,255,0.94)';">
+            <span style="font-size:22px; font-weight:700; line-height:1;">›</span>
+            <span style="font-size:9.5px; font-weight:700; opacity:0.75;">다음</span>
           </button>
         `;
       })()}
@@ -9736,9 +9772,7 @@ module.exports = {
       : 0;
 
     return `
-      <div class="home-modern-grid">
-        <!-- 좌측 메인: 프로젝트 선택 + 담당 협력사 업무 현황 -->
-        <div style="display:flex; flex-direction:column; gap:16px; min-width:0;">
+      <div style="display:flex; flex-direction:column; gap:16px; min-width:0;">
           ${renderMasterProjectSelectorCard()}
 
           <!-- 현재 프로젝트 컴팩트 요약 바 -->
@@ -9849,62 +9883,125 @@ module.exports = {
               }).join('')}
             </div>
           </div>
-        </div>
+      </div>
+    `;
+  }
 
-        <!-- 우측 사이드바: 컴팩트 진행률 & 체크리스트 바 -->
-        <aside class="home-side-panel">
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-body" style="padding:16px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-                <span style="font-size:13px; font-weight:800; color:#111827;">📊 전체 진행 현황</span>
-                <span style="font-size:13px; font-weight:800; color:${overallPct === 100 ? 'var(--success)' : 'var(--primary)'};">${overallPct}%</span>
-              </div>
-              <div class="progress-track" style="height:8px; margin-bottom:12px;">
-                <div class="progress-fill" style="width:${overallPct}%; background:${overallPct === 100 ? 'var(--success)' : 'var(--primary)'};"></div>
-              </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
-                  <div style="font-size:11px; color:var(--text-muted);">담당 협력사</div>
-                  <div style="font-size:16px; font-weight:800; color:#111827; margin-top:2px;">${validSups.length}곳</div>
-                </div>
-                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
-                  <div style="font-size:11px; color:var(--text-muted);">산출 통제건</div>
-                  <div style="font-size:16px; font-weight:800; color:var(--primary); margin-top:2px;">${targets.length}건</div>
-                </div>
-                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
-                  <div style="font-size:11px; color:var(--text-muted);">매칭 현황</div>
-                  <div style="font-size:14px; font-weight:800; color:${matchSummary && (matchSummary.failedCount + matchSummary.reviewCount) > 0 ? 'var(--danger)' : 'var(--success)'}; margin-top:2px;">
-                    ${matchSummary && matchSummary.totalCount > 0 ? `${matchSummary.successCount}/${matchSummary.totalCount}` : '대기'}
-                  </div>
-                </div>
-                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
-                  <div style="font-size:11px; color:var(--text-muted);">SAP 대사</div>
-                  <div style="font-size:14px; font-weight:800; color:${vSum ? (vSum.canArchive ? 'var(--success)' : 'var(--danger)') : 'var(--secondary)'}; margin-top:2px;">
-                    ${vSum ? `${vSum.completionRate}%` : '대기'}
-                  </div>
-                </div>
-              </div>
+  // 전 단계 공통 우측 체크리스트 사이드바 (홈 + 1~5단계 유지, 협력사 선택 가능)
+  function renderGlobalChecklistSidebar(project, ws, steps) {
+    if (!project || !ws) return '';
+    const matchSummary = getScopedMatchSummary(ws);
+    const targets = getScopedTargets(ws);
+    const vSum = ws.verification ? ws.verification.summary : null;
+    const scopeCfg = getActiveScopeConfig(project);
+    const validSups = getValidArchiveSupplierConfigs(project);
+
+    const calcSupPct = (s) => {
+      const code = s.supplierCode;
+      const directEntries = Object.entries(s.dateRules || {})
+        .filter(([dt, r]) => r && r.mode && r.mode !== 'EXCLUDE' && !(E.controlEngine.isSunday && E.controlEngine.isSunday(dt)) && isDateWithinControlPeriod(project, dt));
+      const s1 = Boolean(s.noControlNeeded || directEntries.length > 0 || (s.holidayDates || []).length > 0);
+      const comp = ws.supplierComputed && ws.supplierComputed[code];
+      const inpRows = comp
+        ? ((comp.parsedA && comp.parsedA.rows ? comp.parsedA.rows.length : 0) +
+           (comp.parsedB && comp.parsedB.rows ? comp.parsedB.rows.length : 0) +
+           (comp.parsedC && comp.parsedC.rows ? comp.parsedC.rows.length : 0))
+        : 0;
+      const s2 = Boolean(s.noControlNeeded || inpRows > 0);
+      const mSum = comp && comp.matchSummary;
+      const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
+      const s3 = Boolean(s.noControlNeeded || (s2 && mSum && matchIssues === 0));
+      const supTargets = (comp && Array.isArray(comp.controlTargets)) ? comp.controlTargets : [];
+      const s4 = Boolean(s.noControlNeeded || supTargets.length > 0);
+      const dateGroups = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(supTargets) : [];
+      const copiedList = ws.copiedDates || [];
+      const copiedCnt = dateGroups.filter(g => copiedList.includes(`${code}::${g.date}`)).length;
+      const s5 = Boolean(s.noControlNeeded || (dateGroups.length > 0 && copiedCnt === dateGroups.length));
+      const doneCount = [s1, s2, s3, s4, s5].filter(Boolean).length;
+      return { doneCount, pct: Math.round((doneCount / 5) * 100), s1, s2, s3, s4, s5, inpRows, targetsCount: supTargets.length, copiedCnt, totalDates: dateGroups.length, matchIssues };
+    };
+
+    const allStats = validSups.map(s => ({ sup: s, st: calcSupPct(s) }));
+    const overallPct = validSups.length > 0
+      ? Math.round(allStats.reduce((a, b) => a + b.st.pct, 0) / validSups.length)
+      : 0;
+    const curStat = scopeCfg ? allStats.find(x => x.sup.supplierCode === scopeCfg.supplierCode)?.st : null;
+
+    const s1State = curStat ? (curStat.s1 ? 'done' : 'idle') : steps.project;
+    const s2State = curStat ? (curStat.s2 ? 'done' : 'idle') : steps.input;
+    const s3State = curStat ? (curStat.s3 ? 'done' : (curStat.s2 && curStat.matchIssues > 0 ? 'warn' : 'idle')) : steps.matching;
+    const s4State = curStat ? (curStat.s4 ? 'done' : 'idle') : steps.review;
+    const s5State = curStat ? (curStat.s5 ? 'done' : 'idle') : steps.export;
+
+    return `
+      <aside class="home-side-panel">
+        <div class="card" style="margin-bottom:12px;">
+          <div class="card-header" style="padding:12px 14px;">
+            <div class="card-title-group">
+              <span class="card-title" style="font-size:13.5px;">✅ 단계별 체크리스트</span>
             </div>
+            <button type="button" data-readonly-safe="true" class="btn btn-secondary btn-sm" style="padding:2px 7px; font-size:11px;" onclick="app.toggleChecklistSidebar(false)" title="체크리스트 접기">접기</button>
           </div>
-
-          <div class="card" style="margin-bottom:0;">
-            <div class="card-header" style="padding:14px 16px;">
-              <div class="card-title-group">
-                <span class="card-title" style="font-size:13.5px;">✅ 단계별 체크리스트</span>
-                <span class="card-subtitle" style="font-size:11.5px;">${scopeCfg ? escapeHtml(scopeCfg.supplierName || scopeCfg.supplierCode) : '선택 협력사 기준'}</span>
+          <div class="card-body" style="padding:12px; display:flex; flex-direction:column; gap:8px;">
+            <!-- 협력사 바로 고르기 -->
+            ${validSups.length > 0 ? `
+              <div>
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
+                  <span style="font-size:11px; font-weight:700; color:var(--text-muted);">협력사 선택</span>
+                  ${validSups.length > 1 ? `
+                    <div style="display:flex; gap:4px;">
+                      <button type="button" data-readonly-safe="true" class="btn btn-secondary btn-sm" style="padding:1px 6px; font-size:11px;" onclick="app.stepSupplierScope(-1)" title="이전 협력사">◀</button>
+                      <button type="button" data-readonly-safe="true" class="btn btn-secondary btn-sm" style="padding:1px 6px; font-size:11px;" onclick="app.stepSupplierScope(1)" title="다음 협력사">▶</button>
+                    </div>
+                  ` : ''}
+                </div>
+                <select class="form-select" data-readonly-safe="true" style="font-size:12px; font-weight:700; padding:6px 8px;" onchange="app.selectSidebarSupplier(this.value)">
+                  ${allStats.map(({ sup, st }, i) => `
+                    <option value="${escapeHtml(sup.supplierCode)}" ${scopeCfg && scopeCfg.supplierCode === sup.supplierCode ? 'selected' : ''}>
+                      ${i + 1}. ${escapeHtml(sup.supplierName || sup.supplierCode)} (${st.doneCount}/5)
+                    </option>
+                  `).join('')}
+                </select>
               </div>
-            </div>
-            <div class="card-body" style="padding:12px; display:flex; flex-direction:column; gap:6px;">
-              ${renderChecklistRow('1', '협력사 휴무일 설정', steps.project, 'project', `${validSups.length}개 협력사`)}
-              ${renderChecklistRow('2', 'ERP 엑셀 입력', steps.input, 'input', `A:${ws.parsedA.rows.length} / B:${ws.parsedB.rows.length} / C:${ws.parsedC.rows.length}`)}
-              ${renderChecklistRow('3', '협력사 매칭 확인', steps.matching, 'matching', matchSummary && matchSummary.totalCount > 0 ? `성공 ${matchSummary.successCount} · 확인 ${matchSummary.failedCount + matchSummary.reviewCount}` : '입력 후 자동')}
-              ${renderChecklistRow('4', '입고통제 · 선마감 검토', steps.review, 'review', `${targets.length}건 산출`)}
-              ${renderChecklistRow('5', 'ERP 입력 복사', steps.export, 'export', `${steps.counts.copiedCount}/${steps.counts.totalDates}일 복사`)}
+            ` : ''}
+
+            <!-- 1~6단계 체크리스트 -->
+            <div style="display:flex; flex-direction:column; gap:5px;">
+              ${renderChecklistRow('1', '협력사 휴무일 설정', s1State, 'project', scopeCfg ? (scopeCfg.noControlNeeded ? '해당없음' : (s1State === 'done' ? '일정 설정됨' : '미설정')) : `${validSups.length}곳`)}
+              ${renderChecklistRow('2', 'ERP 엑셀 입력', s2State, 'input', curStat ? `${curStat.inpRows}행 입력됨` : `A:${ws.parsedA.rows.length} / B:${ws.parsedB.rows.length}`)}
+              ${renderChecklistRow('3', '협력사 매칭 확인', s3State, 'matching', curStat ? (curStat.matchIssues > 0 ? `확인필요 ${curStat.matchIssues}건` : (curStat.s2 ? '매칭 완료' : '입력 대기')) : '자동 수행')}
+              ${renderChecklistRow('4', '입고통제 · 선마감 검토', s4State, 'review', `${curStat ? curStat.targetsCount : targets.length}건 산출`)}
+              ${renderChecklistRow('5', 'ERP 입력 복사', s5State, 'export', curStat ? `${curStat.copiedCnt}/${curStat.totalDates}일 복사` : `${steps.counts.copiedCount}/${steps.counts.totalDates}일`)}
               ${renderChecklistRow('6', '내 아카이브 · SAP 대조', steps.verification, 'archive', vSum ? `${vSum.completionRate}% 검증` : '반영 후 대조')}
             </div>
           </div>
-        </aside>
-      </div>
+        </div>
+
+        <!-- 컴팩트 전체 진행 현황 -->
+        <div class="card" style="margin-bottom:0;">
+          <div class="card-body" style="padding:12px 14px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:5px;">
+              <span style="font-size:12px; font-weight:800; color:#111827;">📊 전체 진행률 (${validSups.length}곳)</span>
+              <span style="font-size:12px; font-weight:800; color:${overallPct === 100 ? 'var(--success)' : 'var(--primary)'};">${overallPct}%</span>
+            </div>
+            <div class="progress-track" style="height:6px; margin-bottom:10px;">
+              <div class="progress-fill" style="width:${overallPct}%; background:${overallPct === 100 ? 'var(--success)' : 'var(--primary)'};"></div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+              <div style="background:var(--surface-sub); border-radius:8px; padding:7px 9px;">
+                <div style="font-size:10.5px; color:var(--text-muted);">산출 통제건</div>
+                <div style="font-size:14px; font-weight:800; color:var(--primary);">${targets.length}건</div>
+              </div>
+              <div style="background:var(--surface-sub); border-radius:8px; padding:7px 9px;">
+                <div style="font-size:10.5px; color:var(--text-muted);">매칭 현황</div>
+                <div style="font-size:13px; font-weight:800; color:${matchSummary && (matchSummary.failedCount + matchSummary.reviewCount) > 0 ? 'var(--danger)' : 'var(--success)'};">
+                  ${matchSummary && matchSummary.totalCount > 0 ? `${matchSummary.successCount}/${matchSummary.totalCount}` : '대기'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
     `;
   }
 
@@ -15981,7 +16078,7 @@ module.exports = {
     const onclickAttr = (el.getAttribute && el.getAttribute('onclick')) || '';
     const onchangeAttr = (el.getAttribute && el.getAttribute('onchange')) || '';
     const oninputAttr = (el.getAttribute && el.getAttribute('oninput')) || '';
-    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|jumpMatchingFilter|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
+    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|selectSidebarSupplier|toggleChecklistSidebar|jumpMatchingFilter|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
     if (onclickAttr && safeFnRe.test(onclickAttr.trim())) return true;
     if (onchangeAttr && safeFnRe.test(onchangeAttr.trim())) return true;
     if (oninputAttr && safeFnRe.test(oninputAttr.trim())) return true;
@@ -19515,6 +19612,18 @@ module.exports = {
       syncUiCursors();
       const cfg = getActiveScopeConfig(p);
       showToast(cfg ? `[${cfg.supplierName || cfg.supplierCode}] 전용 작업 공간으로 전환했습니다.` : '전체 통합 보기로 전환했습니다.', 'info');
+      renderApp();
+    },
+    toggleChecklistSidebar(open) {
+      STATE.showChecklistSidebar = typeof open === 'boolean' ? open : !STATE.showChecklistSidebar;
+      renderApp();
+    },
+    selectSidebarSupplier(supplierCode) {
+      if (!supplierCode) return;
+      STATE.activeSupplierScope = supplierCode;
+      STATE.activeDeliveryDate = 'ALL';
+      STATE.selectedTargetIds.clear();
+      STATE.selectedMatchKeys.clear();
       renderApp();
     },
     jumpMatchingFilter(filterKey) {
