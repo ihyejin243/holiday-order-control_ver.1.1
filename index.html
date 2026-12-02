@@ -7560,6 +7560,7 @@ module.exports = {
     showHolidayHelper: false,
     showPartialItemPanel: false,
     showProjectBasicInfo: false,
+    editingSupplierMeta: {},
     matrixShowExcludedByPartial: false,
     auditDetailsOpen: false,
     selectedSupplierCodes: new Set(),
@@ -9475,9 +9476,9 @@ module.exports = {
               const isCurrent = Boolean(activeProject && localProj && localProj.id === activeProject.id);
               const supCnt = localProj ? (localProj.supplierConfigs || []).length : 0;
               return `
-                <div style="border:1.5px solid ${isCurrent ? 'var(--primary)' : 'var(--border)'}; background:${isCurrent ? 'var(--primary-soft)' : '#ffffff'}; border-radius:14px; padding:14px 16px; display:flex; flex-direction:column; gap:8px;">
+                <div onclick="app.selectActiveProject('${escapeHtml(localProj ? localProj.id : `MASTER::${mp.id}`)}', { goToProject: true })" style="border:1.5px solid ${isCurrent ? 'var(--primary)' : 'var(--border)'}; background:${isCurrent ? 'var(--primary-soft)' : '#ffffff'}; border-radius:14px; padding:14px 16px; display:flex; flex-direction:column; gap:8px; cursor:pointer; transition:box-shadow 0.15s, transform 0.15s;" onmouseover="this.style.boxShadow='0 4px 14px rgba(49,130,246,0.14)'" onmouseout="this.style.boxShadow='none'">
                   <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                    <strong style="font-size:14px; color:var(--text-main);">${escapeHtml(mp.name)}</strong>
+                    <strong style="font-size:15px; color:var(--text-main);">${escapeHtml(mp.name)}</strong>
                     ${isCurrent ? '<span class="badge badge-info">현재 열림</span>' : (localProj ? `<span class="badge ${getStatusBadgeClass(localProj.status)}">${escapeHtml(localProj.status)}</span>` : '<span class="badge badge-secondary">미시작</span>')}
                   </div>
                   <div style="font-size:12px; color:var(--text-sub); display:flex; flex-direction:column; gap:3px;">
@@ -9488,11 +9489,11 @@ module.exports = {
                   </div>
                   <div style="margin-top:auto; padding-top:6px; display:flex; gap:6px; justify-content:flex-end;">
                     ${isAdmin ? `
-                      <button class="btn btn-secondary btn-sm" onclick="app.openAdminMasterProjectModal('${escapeHtml(mp.id)}')">수정</button>
-                      <button class="btn btn-danger btn-sm" onclick="app.deleteAdminMasterProject('${escapeHtml(mp.id)}')">삭제</button>
+                      <button class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); app.openAdminMasterProjectModal('${escapeHtml(mp.id)}')">수정</button>
+                      <button class="btn btn-danger btn-sm" onclick="event.stopPropagation(); app.deleteAdminMasterProject('${escapeHtml(mp.id)}')">삭제</button>
                     ` : ''}
-                    <button class="btn ${isCurrent ? 'btn-soft' : 'btn-primary'} btn-sm" onclick="app.selectActiveProject('${escapeHtml(localProj ? localProj.id : `MASTER::${mp.id}`)}', { goToProject: true })">
-                      ${isCurrent ? '계속 작업' : (localProj ? '열기' : '선택해 시작 →')}
+                    <button class="btn ${isCurrent ? 'btn-soft' : 'btn-primary'} btn-sm" onclick="event.stopPropagation(); app.selectActiveProject('${escapeHtml(localProj ? localProj.id : `MASTER::${mp.id}`)}', { goToProject: true })">
+                      ${isCurrent ? '계속 작업 →' : (localProj ? '열기 →' : '선택해 시작 →')}
                     </button>
                   </div>
                 </div>
@@ -10443,33 +10444,78 @@ module.exports = {
         : (directDates.length > 0 ? getNextSuggestedDate(directDates) : getNextSuggestedDate(cfg.holidayDates));
       const missingNoShip = noShipDates.filter(d => !(E.controlEngine.isSunday && E.controlEngine.isSunday(d)) && isDateWithinControlPeriod(project, d) && !directDates.includes(d));
 
+      const isEditingMeta = Boolean(!code || !cfg.supplierName || (STATE.editingSupplierMeta && STATE.editingSupplierMeta[idx]));
+      const activeMode = cfg.noControlNeeded ? 'NONE' : (cfg.scopeMode === 'SPECIFIC' ? 'SPECIFIC' : 'ALL');
+
       return `
       <div class="supplier-config-card ${isFocused ? 'focused' : ''}">
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--border);">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span style="font-size:14.5px; font-weight:700; color:var(--text-main);">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin:-4px -4px 14px -4px; padding:12px 16px; border-radius:12px; background:${activeMode === 'NONE' ? 'linear-gradient(90deg, #e7f7f0 0%, #f8fafc 100%)' : 'linear-gradient(90deg, #e8f3ff 0%, #f8fafc 100%)'}; border-left:5px solid ${activeMode === 'NONE' ? 'var(--success)' : 'var(--primary)'};">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="display:inline-flex; align-items:center; justify-content:center; min-width:26px; height:26px; padding:0 7px; border-radius:8px; background:${activeMode === 'NONE' ? 'var(--success)' : 'var(--primary)'}; color:#ffffff; font-size:12px; font-weight:800;">${idx + 1}</span>
+            <span style="font-size:18px; font-weight:800; color:#111827; letter-spacing:-0.4px;">
               ${escapeHtml(cfg.supplierName || '새 협력사')}
             </span>
-            ${code ? `<span class="badge badge-secondary">${escapeHtml(code)}</span>` : ''}
-            ${cfg.noControlNeeded
-              ? '<span class="badge badge-success">✓ 해당없음 (통제없음)</span>'
-              : `<span class="badge ${itemCount > 0 ? 'badge-success' : 'badge-secondary'}">${itemCount > 0 ? `엑셀 ${itemCount}건 반영됨` : '엑셀 입력 전'}</span>`}
+            ${code ? `<span style="font-size:12.5px; font-weight:600; color:#4e5968; background:#ffffff; border:1px solid var(--border); padding:2px 9px; border-radius:999px;">${escapeHtml(code)}</span>` : ''}
+            ${activeMode === 'NONE'
+              ? '<span class="badge badge-success" style="font-size:12px;">✓ 해당없음 (정상 출고)</span>'
+              : (activeMode === 'SPECIFIC'
+                ? '<span class="badge badge-info" style="font-size:12px;">🎯 일부 상품 통제</span>'
+                : '<span class="badge badge-primary" style="font-size:12px;">📦 전체 통제</span>')}
+            ${!cfg.noControlNeeded
+              ? `<span class="badge ${itemCount > 0 ? 'badge-success' : 'badge-secondary'}">${itemCount > 0 ? `엑셀 ${itemCount}건 반영됨` : '엑셀 입력 전'}</span>`
+              : ''}
           </div>
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-sm ${cfg.noControlNeeded ? 'btn-success' : 'btn-secondary'}" onclick="app.toggleSupplierNoControl(${idx})" title="이번 휴일 기간에 별도 입고통제·선마감이 필요 없는 협력사로 지정">
-              ${cfg.noControlNeeded ? '✓ 해당없음 해제' : '해당없음 (통제없음)'}
-            </button>
+            ${code && cfg.supplierName ? `
+              <button type="button" class="btn btn-secondary btn-sm" onclick="app.toggleSupplierMetaEdit(${idx})" title="협력사 코드·이름 수정">
+                ${isEditingMeta ? '코드/명 닫기' : '코드/명 수정'}
+              </button>
+            ` : ''}
             ${code && cfg.noControlNeeded ? `
               <button type="button" class="btn btn-soft btn-sm" data-readonly-safe="true" onclick="app.openSupplierSmsModal('${escapeHtml(code)}')">
                 💬 확인 문자
               </button>
             ` : ''}
             ${code && !cfg.noControlNeeded ? `
-              <button class="btn btn-soft btn-sm" onclick="app.enterSupplierWorkspace('${escapeHtml(code)}')">
+              <button class="btn btn-primary btn-sm" onclick="app.enterSupplierWorkspace('${escapeHtml(code)}')">
                 이 협력사 작업하기 →
               </button>
             ` : ''}
             <button class="btn btn-danger btn-sm" onclick="app.removeSupplierConfig(${idx})">삭제</button>
+          </div>
+        </div>
+
+        <!-- 통제 방식 선택: 협력사 전체 / 일부 상품만 / 해당없음 -->
+        <div style="margin-bottom:12px;">
+          <label class="form-label" style="margin-bottom:6px;">통제 방식 선택</label>
+          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px;">
+            <button type="button"
+              onclick="app.setSupplierControlMode(${idx}, 'ALL')"
+              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${activeMode === 'ALL' ? 'var(--primary)' : 'var(--border)'}; background:${activeMode === 'ALL' ? 'var(--primary-soft)' : '#ffffff'}; color:${activeMode === 'ALL' ? 'var(--primary-hover)' : 'var(--text-main)'};">
+              <span style="font-size:18px; line-height:1;">📦</span>
+              <div>
+                <div style="font-size:13px; font-weight:700;">협력사 전체 통제</div>
+                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">이 협력사 모든 상품 일괄 통제</div>
+              </div>
+            </button>
+            <button type="button"
+              onclick="app.setSupplierControlMode(${idx}, 'SPECIFIC')"
+              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${activeMode === 'SPECIFIC' ? 'var(--primary)' : 'var(--border)'}; background:${activeMode === 'SPECIFIC' ? 'var(--primary-soft)' : '#ffffff'}; color:${activeMode === 'SPECIFIC' ? 'var(--primary-hover)' : 'var(--text-main)'};">
+              <span style="font-size:18px; line-height:1;">🎯</span>
+              <div>
+                <div style="font-size:13px; font-weight:700;">일부 상품만 통제</div>
+                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">일부 품목만 골라서 통제</div>
+              </div>
+            </button>
+            <button type="button"
+              onclick="app.setSupplierControlMode(${idx}, 'NONE')"
+              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${activeMode === 'NONE' ? 'var(--success)' : 'var(--border)'}; background:${activeMode === 'NONE' ? 'var(--success-bg)' : '#ffffff'}; color:${activeMode === 'NONE' ? 'var(--success)' : 'var(--text-main)'};">
+              <span style="font-size:18px; line-height:1;">✅</span>
+              <div>
+                <div style="font-size:13px; font-weight:700;">해당없음</div>
+                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">통제 없이 정상 출고</div>
+              </div>
+            </button>
           </div>
         </div>
 
@@ -10481,47 +10527,28 @@ module.exports = {
           </div>
         ` : ''}
 
-        <!-- 통제 범위 선택: 협력사 전체 vs 일부 상품 -->
-        <div style="margin-bottom:12px;">
-          <label class="form-label" style="margin-bottom:6px;">통제 방식 선택</label>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <button type="button"
-              onclick="app.updateSupplierField(${idx}, 'scopeMode', 'ALL')"
-              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${cfg.scopeMode !== 'SPECIFIC' ? 'var(--primary)' : 'var(--border)'}; background:${cfg.scopeMode !== 'SPECIFIC' ? 'var(--primary-soft)' : '#ffffff'}; color:${cfg.scopeMode !== 'SPECIFIC' ? 'var(--primary-hover)' : 'var(--text-main)'};">
-              <span style="font-size:18px; line-height:1;">📦</span>
-              <div>
-                <div style="font-size:13px; font-weight:700;">협력사 전체 통제</div>
-                <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">이 협력사의 모든 상품을 한꺼번에 통제</div>
+        ${isEditingMeta || !cfg.noControlNeeded ? `
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
+            ${isEditingMeta ? `
+              <div style="width:140px;">
+                <label class="form-label">협력사코드 <span style="color:var(--danger);">*</span></label>
+                <input type="text" class="form-input" value="${escapeHtml(cfg.supplierCode)}" placeholder="예: 2968101216" onchange="app.updateSupplierField(${idx}, 'supplierCode', this.value)">
               </div>
-            </button>
-            <button type="button"
-              onclick="app.updateSupplierField(${idx}, 'scopeMode', 'SPECIFIC')"
-              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${cfg.scopeMode === 'SPECIFIC' ? 'var(--primary)' : 'var(--border)'}; background:${cfg.scopeMode === 'SPECIFIC' ? 'var(--primary-soft)' : '#ffffff'}; color:${cfg.scopeMode === 'SPECIFIC' ? 'var(--primary-hover)' : 'var(--text-main)'};">
-              <span style="font-size:18px; line-height:1;">🎯</span>
-              <div>
-                <div style="font-size:13px; font-weight:700;">일부 상품만 통제</div>
-                <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">선택한 상품코드 리스트만 골라서 통제</div>
+              <div style="width:220px;">
+                <label class="form-label">협력사명</label>
+                <input type="text" class="form-input" value="${escapeHtml(cfg.supplierName)}" placeholder="예: 농업회사법인 하늘농원" onchange="app.updateSupplierField(${idx}, 'supplierName', this.value)">
               </div>
-            </button>
+            ` : ''}
+            ${!cfg.noControlNeeded ? `
+              <div style="flex:1; min-width:180px;">
+                <label class="form-label">통제 사유</label>
+                <input type="text" class="form-input" value="${escapeHtml(cfg.reason || '')}" placeholder="예: 협력사 전체 휴무" onchange="app.updateSupplierField(${idx}, 'reason', this.value)">
+              </div>
+            ` : ''}
           </div>
-        </div>
+        ` : ''}
 
-        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
-          <div style="width:140px;">
-            <label class="form-label">협력사코드 <span style="color:var(--danger);">*</span></label>
-            <input type="text" class="form-input" value="${escapeHtml(cfg.supplierCode)}" placeholder="예: 2968101216" onchange="app.updateSupplierField(${idx}, 'supplierCode', this.value)">
-          </div>
-          <div style="width:210px;">
-            <label class="form-label">협력사명</label>
-            <input type="text" class="form-input" value="${escapeHtml(cfg.supplierName)}" placeholder="예: 농업회사법인 하늘농원" onchange="app.updateSupplierField(${idx}, 'supplierName', this.value)">
-          </div>
-          <div style="flex:1; min-width:180px;">
-            <label class="form-label">통제 사유</label>
-            <input type="text" class="form-input" value="${escapeHtml(cfg.reason || '')}" placeholder="예: 협력사 전체 휴무" onchange="app.updateSupplierField(${idx}, 'reason', this.value)">
-          </div>
-        </div>
-
-        ${cfg.scopeMode === 'SPECIFIC' ? `
+        ${!cfg.noControlNeeded && cfg.scopeMode === 'SPECIFIC' ? `
           <div style="background:var(--primary-soft); border:1px solid var(--primary-border); border-radius:12px; padding:12px 14px; margin-bottom:12px;">
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
               <label class="form-label" style="margin:0; color:var(--primary-hover);">🎯 일부 통제 품목 메모 / 키워드 (예: 엽채류, 과채류, 콩나물, 로메인)</label>
@@ -18555,6 +18582,28 @@ module.exports = {
         this.runVerification();
       };
       reader.readAsText(file, 'utf-8');
+    },
+    setSupplierControlMode(idx, mode) {
+      const p = getActiveProject();
+      const cfg = p && p.supplierConfigs && p.supplierConfigs[idx];
+      if (!cfg) return;
+      if (mode === 'NONE') {
+        if (!cfg.noControlNeeded) {
+          this.toggleSupplierNoControl(idx);
+        }
+        return;
+      }
+      if (cfg.noControlNeeded) {
+        this.toggleSupplierNoControl(idx);
+      }
+      this.updateSupplierField(idx, 'scopeMode', mode === 'SPECIFIC' ? 'SPECIFIC' : 'ALL');
+    },
+    toggleSupplierMetaEdit(idx) {
+      if (!STATE.editingSupplierMeta || typeof STATE.editingSupplierMeta !== 'object') {
+        STATE.editingSupplierMeta = {};
+      }
+      STATE.editingSupplierMeta[idx] = !STATE.editingSupplierMeta[idx];
+      renderApp();
     },
     toggleSupplierNoControl(idx) {
       const p = getActiveProject();
