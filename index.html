@@ -1647,6 +1647,84 @@ th.col-sticky-1, th.col-sticky-2 {
 
 
 
+
+/* ===== 부드러운 화면 전환 및 세련된 홈 대시보드 스타일 ===== */
+@keyframes hocPageFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.main-content > * {
+  animation: hocPageFadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-modern-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 16px;
+  align-items: start;
+}
+
+.home-side-panel {
+  position: sticky;
+  top: 16px;
+}
+
+@media (max-width: 1080px) {
+  .home-modern-grid {
+    grid-template-columns: 1fr;
+  }
+  .home-side-panel {
+    position: static;
+  }
+}
+
+.home-supplier-card {
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 13px 16px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.15s ease, background 0.18s ease;
+}
+
+.home-supplier-card:hover {
+  border-color: var(--primary);
+  box-shadow: 0 6px 18px rgba(49, 130, 246, 0.12);
+  transform: translateY(-1px);
+}
+
+.home-supplier-card.is-active {
+  border-color: var(--primary);
+  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+  box-shadow: 0 4px 14px rgba(49, 130, 246, 0.10);
+}
+
+.home-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.home-step-chip:hover {
+  border-color: var(--primary) !important;
+  color: var(--primary) !important;
+  background: var(--primary-soft) !important;
+  transform: translateY(-1px);
+}
+
   </style>
 </head>
 <body>
@@ -9611,7 +9689,7 @@ module.exports = {
   }
 
   // ==========================================
-  // 홈 · 현황 대시보드
+  // 홈 · 현황 대시보드 (프로젝트·협력사 중심 + 우측 체크리스트 사이드바)
   // ==========================================
   function renderHomeView() {
     const project = getActiveProject();
@@ -9620,178 +9698,212 @@ module.exports = {
     const matchSummary = getScopedMatchSummary(ws);
     const targets = getScopedTargets(ws);
     const vSum = ws.verification ? ws.verification.summary : null;
+    const scopeCfg = getActiveScopeConfig(project);
+    const validSups = getValidArchiveSupplierConfigs(project);
 
-    const ilbaeCount = targets.filter(t => t.supplyType === '일배').length;
-    const ganseonCount = targets.filter(t => t.supplyType === '간선').length;
-    const jejuCount = targets.filter(t => t.supplyType === '제주특수일배').length;
+    // 협력사별 5단계 진행 상태 계산 (기존 데이터만 읽기 — 로직 변경 없음)
+    const getSupplierProgress = (s) => {
+      const code = s.supplierCode;
+      const directEntries = Object.entries(s.dateRules || {})
+        .filter(([dt, r]) => r && r.mode && r.mode !== 'EXCLUDE' && !(E.controlEngine.isSunday && E.controlEngine.isSunday(dt)) && isDateWithinControlPeriod(project, dt))
+        .sort(([a], [b]) => a.localeCompare(b));
+      const s1Done = Boolean(s.noControlNeeded || directEntries.length > 0 || (s.holidayDates || []).length > 0);
+      const comp = ws.supplierComputed && ws.supplierComputed[code];
+      const inpRows = comp
+        ? ((comp.parsedA && comp.parsedA.rows ? comp.parsedA.rows.length : 0) +
+           (comp.parsedB && comp.parsedB.rows ? comp.parsedB.rows.length : 0) +
+           (comp.parsedC && comp.parsedC.rows ? comp.parsedC.rows.length : 0))
+        : 0;
+      const s2Done = Boolean(s.noControlNeeded || inpRows > 0);
+      const mSum = comp && comp.matchSummary;
+      const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
+      const s3Done = Boolean(s.noControlNeeded || (s2Done && mSum && matchIssues === 0));
+      const supTargets = (comp && Array.isArray(comp.controlTargets)) ? comp.controlTargets : [];
+      const s4Done = Boolean(s.noControlNeeded || supTargets.length > 0);
+      const dateGroups = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(supTargets) : [];
+      const copiedList = ws.copiedDates || [];
+      const copiedCnt = dateGroups.filter(g => copiedList.includes(`${code}::${g.date}`)).length;
+      const s5Done = Boolean(s.noControlNeeded || (dateGroups.length > 0 && copiedCnt === dateGroups.length));
+      const doneCount = [s1Done, s2Done, s3Done, s4Done, s5Done].filter(Boolean).length;
+      const pct = Math.round((doneCount / 5) * 100);
+      return { directEntries, s1Done, s2Done, s3Done, s4Done, s5Done, matchIssues, inpRows, targetsCount: supTargets.length, copiedCnt, totalDates: dateGroups.length, doneCount, pct };
+    };
 
-    // 지금 해야 할 다음 액션 자동 추천
-    const nextAction = getRecommendedNextAction(project, ws, steps);
+    const supProgressList = validSups.map(s => ({ sup: s, prog: getSupplierProgress(s) }));
+    const fullyDoneSups = supProgressList.filter(x => x.prog.doneCount === 5).length;
+    const overallPct = validSups.length > 0
+      ? Math.round(supProgressList.reduce((acc, x) => acc + x.prog.pct, 0) / validSups.length)
+      : 0;
 
     return `
-      <!-- 지금 할 일 가이드 배너 -->
-      <div class="hero-card" style="padding:20px 24px; margin-bottom:16px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px;">
-          <div>
-            <div style="font-size:12px; font-weight:700; color:var(--primary); margin-bottom:4px;">지금 추천하는 다음 단계</div>
-            <div style="font-size:18px; font-weight:800; color:#0f172a; margin-bottom:4px;">${escapeHtml(nextAction.title)}</div>
-            <div style="font-size:13px; color:#475569;">${escapeHtml(nextAction.desc)}</div>
-          </div>
-          <button class="btn btn-primary btn-lg" onclick="app.switchTab('${nextAction.tab}')">${escapeHtml(nextAction.cta)} →</button>
-        </div>
-      </div>
+      <div class="home-modern-grid">
+        <!-- 좌측 메인: 프로젝트 선택 + 담당 협력사 업무 현황 -->
+        <div style="display:flex; flex-direction:column; gap:16px; min-width:0;">
+          ${renderMasterProjectSelectorCard()}
 
-      ${renderMasterProjectSelectorCard()}
-
-      <!-- 핵심 현황 KPI -->
-      <div class="grid-4" style="margin-bottom:16px;">
-        <div class="stat-card">
-          <span class="stat-title">MECE 통합 대상 (A+B)</span>
-          <span class="stat-value" style="color:#0f172a;">${matchSummary ? matchSummary.totalCount : 0}건</span>
-          <span class="stat-sub">
-            ${matchSummary && matchSummary.meceStats
-              ? `A단독 ${matchSummary.meceStats.fromAOnly} · B단독 ${matchSummary.meceStats.fromBOnly} · 공통병합 ${matchSummary.meceStats.fromBothMerged}`
-              : '엑셀 데이터 입력 대기 중'}
-          </span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-title">협력사 자동 매칭</span>
-          <span class="stat-value" style="color:${matchSummary && (matchSummary.failedCount + matchSummary.reviewCount) > 0 ? 'var(--danger)' : 'var(--success)'};">
-            ${matchSummary ? `${matchSummary.successCount} / ${matchSummary.totalCount}` : '대기'}
-          </span>
-          <span class="stat-sub">
-            ${matchSummary ? `실패·충돌 ${matchSummary.failedCount}건 · 검토 ${matchSummary.reviewCount}건` : '2단계 입력 시 자동 실행'}
-          </span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-title">산출된 고객사 입고 통제</span>
-          <span class="stat-value" style="color:var(--primary);">${targets.length}건</span>
-          <span class="stat-sub">일배 ${ilbaeCount} · 간선 ${ganseonCount} · 제주특수 ${jejuCount}</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-title">최종 ERP 전산 대사</span>
-          <span class="stat-value" style="color:${vSum ? (vSum.canArchive ? 'var(--success)' : 'var(--danger)') : 'var(--secondary)'};">
-            ${vSum ? `${vSum.completionRate}%` : '대기'}
-          </span>
-          <span class="stat-sub">
-            ${vSum ? `정상·조치 ${vSum.normalCount}건 · 미처리 오류 ${vSum.totalErrors}건` : 'ERP 반영 후 대사 검증 대기'}
-          </span>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <!-- 프로젝트 요약 -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-title">📌 현재 프로젝트 요약</span>
-              <span class="card-subtitle">모든 변경 사항은 브라우저에 자동 저장됩니다.</span>
-            </div>
-            <button class="btn btn-secondary btn-sm" onclick="app.switchTab('project')">설정 수정</button>
-          </div>
-          <div class="card-body">
-            <table class="rule-table">
-              ${project.managementNo ? `<tr><th style="width:145px;">관리번호</th><td><span class="badge badge-info">${escapeHtml(project.managementNo)}</span></td></tr>` : ''}
-              <tr><th style="width:145px;">프로젝트명</th><td><strong>${escapeHtml(project.name)}</strong></td></tr>
-              <tr><th>휴일명 / 사유</th><td>${escapeHtml(project.holidayName || '-')} (${escapeHtml(project.reason || '-')})</td></tr>
-              <tr><th>담당 MD</th><td>${escapeHtml(project.assignedMd || '-')}</td></tr>
-              <tr>
-                <th>MD SAP 등록기간</th>
-                <td>
-                  <strong>${escapeHtml(project.registrationStartDate || '-')} ~ ${escapeHtml(project.registrationEndDate || '-')}</strong>
-                  ${renderSapDeadlineBadge(project.registrationStartDate, project.registrationEndDate)}
-                </td>
-              </tr>
-              <tr>
-                <th>공급처 통제 가능기간<br><small style="font-weight:400; color:var(--text-muted);">(고객사 입고일)</small></th>
-                <td>
-                  <strong>${escapeHtml(project.controlTargetStartDate || '-')} ~ ${escapeHtml(project.controlTargetEndDate || '-')}</strong>
+          <!-- 현재 프로젝트 컴팩트 요약 바 -->
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-body" style="padding:14px 18px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12.5px; color:var(--text-main);">
+                  <span style="font-size:14.5px; font-weight:800; color:#111827;">📌 ${escapeHtml(project.name)}</span>
+                  ${project.managementNo ? `<span class="badge badge-info">${escapeHtml(project.managementNo)}</span>` : ''}
+                  <span style="color:var(--text-muted);">|</span>
+                  <span>통제기간 <strong>${escapeHtml(project.controlTargetStartDate || '-')} ~ ${escapeHtml(project.controlTargetEndDate || '-')}</strong></span>
+                  <span style="color:var(--text-muted);">|</span>
+                  <span style="display:inline-flex; align-items:center; gap:5px;">SAP 등록 <strong>${escapeHtml(project.registrationStartDate || '-')} ~ ${escapeHtml(project.registrationEndDate || '-')}</strong> ${renderSapDeadlineBadge(project.registrationStartDate, project.registrationEndDate)}</span>
                   ${Array.isArray(project.noShipmentDates) && project.noShipmentDates.length > 0
-                    ? `<span class="badge badge-danger" style="margin-left:6px;">배송없는날 ${escapeHtml(project.noShipmentDates.join(', '))}</span>`
+                    ? `<span class="badge badge-danger">배송없음 ${escapeHtml(project.noShipmentDates.join(', '))}</span>`
                     : ''}
-                </td>
-              </tr>
-            </table>
-
-            <!-- 설정된 협력사 요약 표 -->
-            <div style="margin-top:16px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
-                <span style="font-size:13px; font-weight:700; color:var(--text-main);">
-                  설정된 협력사 (${getValidArchiveSupplierConfigs(project).length}곳)
-                </span>
+                </div>
+                <button class="btn btn-soft btn-sm" onclick="app.toggleProjectBasicInfo(true); app.switchTab('project');">기본정보 수정</button>
               </div>
-              ${(() => {
-                const validSups = getValidArchiveSupplierConfigs(project);
-                if (validSups.length === 0) {
-                  return STATE.currentUser && STATE.currentUser.role === 'ADMIN'
-                    ? '<div style="font-size:12.5px; color:var(--text-muted); padding:10px 0;">관리자는 협력사를 입력하지 않아도 괜찮습니다 (각 MD가 본인 담당 협력사 추가)</div>'
-                    : '<div style="font-size:12.5px; color:var(--danger); padding:10px 0;">등록된 협력사가 없습니다. 1단계에서 추가해 주세요.</div>';
-                }
+            </div>
+          </div>
+
+          <!-- 내 담당 협력사 업무 현황 (핵심 작업 리스트) -->
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-title" style="display:flex; align-items:center; gap:8px;">
+                  <span>🏢 담당 협력사 업무 현황</span>
+                  <span class="badge badge-info">${validSups.length}곳</span>
+                  ${validSups.length > 0 ? `<span class="badge ${fullyDoneSups === validSups.length ? 'badge-success' : 'badge-secondary'}">완료 ${fullyDoneSups}/${validSups.length} · ${overallPct}%</span>` : ''}
+                </span>
+                <span class="card-subtitle">협력사를 클릭하거나 원하는 단계(1~5) 버튼을 누르면 해당 화면으로 바로 이동합니다.</span>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn btn-soft btn-sm" onclick="app.openBulkAddSuppliersModal()">일괄 붙여넣기</button>
+                <button class="btn btn-primary btn-sm" onclick="app.addSupplierAndFocus()">+ 협력사 추가</button>
+              </div>
+            </div>
+            <div class="card-body" style="display:flex; flex-direction:column; gap:10px;">
+              ${supProgressList.length === 0 ? `
+                <div style="text-align:center; padding:28px 16px; background:var(--surface-sub); border-radius:12px; border:1px dashed var(--border-dark);">
+                  <div style="font-size:14px; font-weight:700; color:var(--text-main); margin-bottom:6px;">
+                    ${STATE.currentUser && STATE.currentUser.role === 'ADMIN'
+                      ? '관리자는 협력사를 등록하지 않아도 됩니다 (각 MD가 본인 담당 협력사를 추가합니다)'
+                      : '아직 등록된 담당 협력사가 없습니다'}
+                  </div>
+                  <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:12px;">
+                    엑셀에서 협력사 목록을 일괄 붙여넣거나 1곳씩 추가해 보세요.
+                  </div>
+                  <div style="display:flex; gap:8px; justify-content:center;">
+                    <button class="btn btn-primary btn-sm" onclick="app.openBulkAddSuppliersModal()">협력사 일괄 붙여넣기</button>
+                    <button class="btn btn-secondary btn-sm" onclick="app.addSupplierAndFocus()">+ 1곳 직접 추가</button>
+                  </div>
+                </div>
+              ` : supProgressList.map(({ sup: s, prog }, i) => {
+                const isActiveSup = scopeCfg && scopeCfg.supplierCode === s.supplierCode;
+                const modeBadge = s.noControlNeeded
+                  ? '<span class="badge badge-success">✅ 해당없음</span>'
+                  : (s.scopeMode === 'SPECIFIC'
+                    ? `<span class="badge badge-info">🎯 일부 상품${s.partialMemo ? ` · ${escapeHtml(s.partialMemo.slice(0, 12))}` : ''}</span>`
+                    : '<span class="badge badge-secondary">📦 전체 통제</span>');
+                const dateSummary = s.noControlNeeded
+                  ? '<span style="color:var(--success); font-weight:600;">정상 출고 (통제 없음)</span>'
+                  : (prog.directEntries.length > 0
+                    ? `<span style="color:var(--primary); font-weight:600;">${escapeHtml(prog.directEntries.map(([dt, r]) => `${formatMdShort(dt)}(${r.mode === 'PRECUTOFF' ? '선마감' : '통제'})`).join(', '))}</span>`
+                    : ((s.holidayDates || []).length > 0
+                      ? `<span style="color:var(--primary); font-weight:600;">휴무: ${escapeHtml(s.holidayDates.join(', '))}</span>`
+                      : '<span style="color:var(--text-muted);">휴무일 미설정</span>'));
+
+                const stepPill = (num, label, tabId, done, warn) => {
+                  const bg = done ? 'var(--success-bg)' : (warn ? 'var(--danger-bg)' : '#ffffff');
+                  const bd = done ? 'var(--success-border)' : (warn ? 'var(--danger-border)' : 'var(--border)');
+                  const cl = done ? 'var(--success)' : (warn ? 'var(--danger)' : 'var(--text-sub)');
+                  return `<button type="button" class="home-step-chip" onclick="event.stopPropagation(); app.openSupplierStep('${escapeHtml(s.supplierCode)}', '${tabId}')" style="border:1px solid ${bd}; background:${bg}; color:${cl};">
+                    <span>${done ? '✓' : num}</span><span>${label}</span>
+                  </button>`;
+                };
+
                 return `
-                  <div class="table-container" style="max-height:300px;">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th>협력사명</th>
-                          <th style="width:105px;">코드</th>
-                          <th style="width:92px;">통제 범위</th>
-                          <th>통제 · 선마감 일정</th>
-                          <th style="width:64px; text-align:center;">이동</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${validSups.map(s => {
-                          const directEntries = Object.entries(s.dateRules || {}).filter(([, r]) => r && r.mode !== 'EXCLUDE').sort(([a], [b]) => a.localeCompare(b));
-                          const dateSummary = s.noControlNeeded
-                            ? '<span class="badge badge-success">해당없음 (정상 운영)</span>'
-                            : (directEntries.length > 0
-                              ? `<span style="color:var(--primary); font-weight:600;">${escapeHtml(directEntries.map(([dt, r]) => `${formatMdShort(dt)}(${r.mode === 'PRECUTOFF' ? '선마감' : '통제'})`).join(', '))}</span>`
-                              : ((s.holidayDates || []).length > 0
-                                ? `<span style="color:var(--primary); font-weight:600;">휴무H: ${escapeHtml(s.holidayDates.join(', '))}</span>`
-                                : '<span style="color:var(--text-muted);">미설정</span>'));
-                          const scopeBadge = s.noControlNeeded
-                            ? '<span class="badge badge-success">해당없음</span>'
-                            : (s.scopeMode === 'ALL'
-                              ? '<span class="badge badge-secondary">전체상품</span>'
-                              : `<span class="badge badge-info">특정 ${(s.specificProductCodes || []).length}개</span>`);
-                          return `
-                            <tr>
-                              <td style="font-weight:700; color:var(--text-main);">${escapeHtml(s.supplierName || s.supplierCode)}</td>
-                              <td style="font-family:monospace; font-size:11.5px; color:var(--text-muted);">${escapeHtml(s.supplierCode)}</td>
-                              <td>${scopeBadge}</td>
-                              <td style="font-size:12px;">${dateSummary}</td>
-                              <td style="text-align:center;">
-                                ${s.supplierCode ? `<button class="btn btn-soft btn-sm" style="padding:3px 8px; font-size:11.5px;" onclick="app.setSupplierScope('${escapeHtml(s.supplierCode)}'); app.switchTab('project');">열기</button>` : '-'}
-                              </td>
-                            </tr>
-                          `;
-                        }).join('')}
-                      </tbody>
-                    </table>
+                  <div class="home-supplier-card ${isActiveSup ? 'is-active' : ''}" onclick="app.openSupplierStep('${escapeHtml(s.supplierCode)}', 'project')">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span style="display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:24px; padding:0 6px; border-radius:7px; background:${s.noControlNeeded ? 'var(--success)' : (isActiveSup ? 'var(--primary)' : '#e5e8eb')}; color:${s.noControlNeeded || isActiveSup ? '#ffffff' : '#4e5968'}; font-size:11.5px; font-weight:800;">${i + 1}</span>
+                        <strong style="font-size:15px; font-weight:800; color:#111827; letter-spacing:-0.3px;">${escapeHtml(s.supplierName || s.supplierCode)}</strong>
+                        <span style="font-family:monospace; font-size:11.5px; color:var(--text-muted);">${escapeHtml(s.supplierCode)}</span>
+                        ${modeBadge}
+                      </div>
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <span style="font-size:12px; font-weight:700; color:${prog.doneCount === 5 ? 'var(--success)' : 'var(--primary)'};">${prog.doneCount}/5단계</span>
+                        <div style="width:68px; height:6px; border-radius:999px; background:#e5e8eb; overflow:hidden;">
+                          <div style="width:${prog.pct}%; height:100%; background:${prog.doneCount === 5 ? 'var(--success)' : 'var(--primary)'}; transition:width 0.25s ease;"></div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                      <div style="font-size:12px;">${dateSummary}</div>
+                      <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                        ${stepPill('1', '휴무일', 'project', prog.s1Done, false)}
+                        ${stepPill('2', '엑셀', 'input', prog.s2Done, false)}
+                        ${stepPill('3', '매칭', 'matching', prog.s3Done, prog.s2Done && prog.matchIssues > 0)}
+                        ${stepPill('4', '통제검토', 'review', prog.s4Done, false)}
+                        ${stepPill('5', 'ERP복사', 'export', prog.s5Done, false)}
+                      </div>
+                    </div>
                   </div>
                 `;
-              })()}
+              }).join('')}
             </div>
           </div>
         </div>
 
-        <!-- 업무 진행 체크리스트 -->
-        <div class="card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-title">✅ 업무 진행 체크리스트</span>
-              <span class="card-subtitle">각 단계를 클릭하면 해당 화면으로 바로 이동합니다.</span>
+        <!-- 우측 사이드바: 컴팩트 진행률 & 체크리스트 바 -->
+        <aside class="home-side-panel">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-body" style="padding:16px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+                <span style="font-size:13px; font-weight:800; color:#111827;">📊 전체 진행 현황</span>
+                <span style="font-size:13px; font-weight:800; color:${overallPct === 100 ? 'var(--success)' : 'var(--primary)'};">${overallPct}%</span>
+              </div>
+              <div class="progress-track" style="height:8px; margin-bottom:12px;">
+                <div class="progress-fill" style="width:${overallPct}%; background:${overallPct === 100 ? 'var(--success)' : 'var(--primary)'};"></div>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
+                  <div style="font-size:11px; color:var(--text-muted);">담당 협력사</div>
+                  <div style="font-size:16px; font-weight:800; color:#111827; margin-top:2px;">${validSups.length}곳</div>
+                </div>
+                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
+                  <div style="font-size:11px; color:var(--text-muted);">산출 통제건</div>
+                  <div style="font-size:16px; font-weight:800; color:var(--primary); margin-top:2px;">${targets.length}건</div>
+                </div>
+                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
+                  <div style="font-size:11px; color:var(--text-muted);">매칭 현황</div>
+                  <div style="font-size:14px; font-weight:800; color:${matchSummary && (matchSummary.failedCount + matchSummary.reviewCount) > 0 ? 'var(--danger)' : 'var(--success)'}; margin-top:2px;">
+                    ${matchSummary && matchSummary.totalCount > 0 ? `${matchSummary.successCount}/${matchSummary.totalCount}` : '대기'}
+                  </div>
+                </div>
+                <div style="background:var(--surface-sub); border-radius:10px; padding:10px 12px;">
+                  <div style="font-size:11px; color:var(--text-muted);">SAP 대사</div>
+                  <div style="font-size:14px; font-weight:800; color:${vSum ? (vSum.canArchive ? 'var(--success)' : 'var(--danger)') : 'var(--secondary)'}; margin-top:2px;">
+                    ${vSum ? `${vSum.completionRate}%` : '대기'}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="card-body" style="display:flex; flex-direction:column; gap:8px;">
-            ${renderChecklistRow('1', '프로젝트 및 협력사 휴무일 설정', steps.project, 'project', `${getValidArchiveSupplierConfigs(project).length}개 협력사 설정됨`)}
-            ${renderChecklistRow('2', 'ERP 수발주 엑셀 붙여넣기 (A·B·C)', steps.input, 'input', `A:${ws.parsedA.rows.length}행 / B:${ws.parsedB.rows.length}행 / C:${ws.parsedC.rows.length}행`)}
-            ${renderChecklistRow('3', '협력사 자동 매칭 및 C영역 정합성', steps.matching, 'matching', ws.matchSummary ? `성공 ${ws.matchSummary.successCount}건 / 확인필요 ${ws.matchSummary.failedCount + ws.matchSummary.reviewCount}건` : '데이터 입력 후 자동 수행')}
-            ${renderChecklistRow('4', '통제 범위 설정 및 MD 최종 검토', steps.review, 'review', `총 ${targets.length}건 산출`)}
-            ${renderChecklistRow('5', '입고일자별 ERP 입력 데이터 복사', steps.export, 'export', `${steps.counts.copiedCount}/${steps.counts.totalDates}개 입고일 복사 완료`)}
-            ${renderChecklistRow('6', '실제 ERP 결과 대사 검증 및 완료', steps.verification, 'verification', vSum ? (vSum.canArchive ? '100% 검증 완료 (아카이브 가능)' : `오류 ${vSum.totalErrors}건 조치 필요`) : 'ERP 반영 후 결과 붙여넣기')}
+
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header" style="padding:14px 16px;">
+              <div class="card-title-group">
+                <span class="card-title" style="font-size:13.5px;">✅ 단계별 체크리스트</span>
+                <span class="card-subtitle" style="font-size:11.5px;">${scopeCfg ? escapeHtml(scopeCfg.supplierName || scopeCfg.supplierCode) : '선택 협력사 기준'}</span>
+              </div>
+            </div>
+            <div class="card-body" style="padding:12px; display:flex; flex-direction:column; gap:6px;">
+              ${renderChecklistRow('1', '협력사 휴무일 설정', steps.project, 'project', `${validSups.length}개 협력사`)}
+              ${renderChecklistRow('2', 'ERP 엑셀 입력', steps.input, 'input', `A:${ws.parsedA.rows.length} / B:${ws.parsedB.rows.length} / C:${ws.parsedC.rows.length}`)}
+              ${renderChecklistRow('3', '협력사 매칭 확인', steps.matching, 'matching', matchSummary && matchSummary.totalCount > 0 ? `성공 ${matchSummary.successCount} · 확인 ${matchSummary.failedCount + matchSummary.reviewCount}` : '입력 후 자동')}
+              ${renderChecklistRow('4', '입고통제 · 선마감 검토', steps.review, 'review', `${targets.length}건 산출`)}
+              ${renderChecklistRow('5', 'ERP 입력 복사', steps.export, 'export', `${steps.counts.copiedCount}/${steps.counts.totalDates}일 복사`)}
+              ${renderChecklistRow('6', '내 아카이브 · SAP 대조', steps.verification, 'archive', vSum ? `${vSum.completionRate}% 검증` : '반영 후 대조')}
+            </div>
           </div>
-        </div>
+        </aside>
       </div>
     `;
   }
@@ -9867,11 +9979,97 @@ module.exports = {
                 ${periodText ? `공급처 통제 가능기간: <strong>${escapeHtml(periodText)}</strong> · ` : ''}고객사 입고일 기준으로 입고통제 또는 선마감을 지정하세요.
               </span>
             </div>
-            <button type="button" class="btn btn-soft btn-sm" data-readonly-safe="true" onclick="app.setSupplierScope('')">
-              전체 프로젝트 기본정보 보기
+            <button type="button" class="btn btn-soft btn-sm" data-readonly-safe="true" onclick="app.toggleProjectBasicInfo()">
+              ${STATE.showProjectBasicInfo ? '프로젝트 기본정보 닫기' : '프로젝트 기본정보 보기 · 수정'}
             </button>
           </div>
           <div class="card-body">
+            ${STATE.showProjectBasicInfo ? `
+              <div style="background:var(--surface-sub); border:1.5px solid var(--primary-border); border-radius:14px; padding:16px; margin-bottom:18px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                  <div style="font-size:13.5px; font-weight:700; color:var(--text-main);">프로젝트 기본 정보 · 기간 설정</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" onclick="app.saveAndCloseProjectBasicInfo()">저장 후 닫기</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="app.toggleProjectBasicInfo(false)">닫기</button>
+                  </div>
+                </div>
+                <div class="grid-4" style="margin-bottom:12px;">
+                  <div>
+                    <label class="form-label">관리번호 (지원팀 공지)</label>
+                    <input type="text" class="form-input" style="background:#ffffff;" id="inp-management-no" value="${escapeHtml(project.managementNo || '')}" placeholder="예: 20260000000202">
+                  </div>
+                  <div>
+                    <label class="form-label">프로젝트명 <span style="color:var(--danger);">*</span></label>
+                    <input type="text" class="form-input" style="background:#ffffff;" id="inp-project-name" value="${escapeHtml(project.name)}">
+                  </div>
+                  <div>
+                    <label class="form-label">휴일명 <span style="color:var(--danger);">*</span></label>
+                    <input type="text" class="form-input" style="background:#ffffff;" id="inp-holiday-name" value="${escapeHtml(project.holidayName)}">
+                  </div>
+                  <div>
+                    <label class="form-label">담당 MD</label>
+                    <input type="text" class="form-input" style="background:#ffffff;" id="inp-assigned-md" value="${escapeHtml(project.assignedMd)}">
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-bottom:12px;">
+                  <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; padding:12px 14px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                      <span style="font-size:12.5px; font-weight:700;">MD SAP 등록 가능기간</span>
+                      ${renderSapDeadlineBadge(project.registrationStartDate, project.registrationEndDate)}
+                    </div>
+                    <div class="grid-2" style="gap:8px;">
+                      <div>
+                        <label class="form-label">SAP 등록 시작일</label>
+                        <input type="date" class="form-input" id="inp-reg-start" value="${escapeHtml(project.registrationStartDate || '')}">
+                      </div>
+                      <div>
+                        <label class="form-label">SAP 등록 마감일</label>
+                        <input type="date" class="form-input" id="inp-reg-end" value="${escapeHtml(project.registrationEndDate || '')}">
+                      </div>
+                    </div>
+                  </div>
+                  <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; padding:12px 14px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                      <span style="font-size:12.5px; font-weight:700;">공급처 통제 가능기간 (고객사 입고일)</span>
+                      <span class="badge badge-info">관리 대상기간</span>
+                    </div>
+                    <div class="grid-3" style="gap:8px;">
+                      <div>
+                        <label class="form-label">통제 시작일</label>
+                        <input type="date" class="form-input" id="inp-target-start" value="${escapeHtml(project.controlTargetStartDate || '')}">
+                      </div>
+                      <div>
+                        <label class="form-label">통제 종료일</label>
+                        <input type="date" class="form-input" id="inp-target-end" value="${escapeHtml(project.controlTargetEndDate || '')}">
+                      </div>
+                      <div>
+                        <label class="form-label">출고 불가일 (여러 날)</label>
+                        <div style="display:flex; gap:4px; margin-bottom:4px;">
+                          <input type="date" class="form-input" style="flex:1; min-width:110px;" id="inp-no-ship-dates-picker" onchange="app.addNoShipDate('inp-no-ship-dates')">
+                          <button type="button" class="btn btn-soft btn-sm" style="white-space:nowrap;" onclick="app.addNoShipDate('inp-no-ship-dates')">+</button>
+                        </div>
+                        <input type="text" class="form-input" style="font-size:11.5px;" id="inp-no-ship-dates" value="${escapeHtml((project.noShipmentDates || []).join(', '))}" placeholder="예: 2026-12-13, 2026-12-14" oninput="app.refreshNoShipChips('inp-no-ship-dates')">
+                        <div id="inp-no-ship-dates-chips" style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">
+                          ${(project.noShipmentDates || []).map(d => `<span class="badge badge-info" style="display:inline-flex; align-items:center; gap:4px; padding:2px 7px; font-size:11px;">${escapeHtml(d)} <button type="button" style="border:none; background:none; color:inherit; cursor:pointer; padding:0; font-weight:700;" onclick="app.removeNoShipDate('inp-no-ship-dates', '${escapeHtml(d)}')">✕</button></span>`).join('')}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div>
+                    <label class="form-label">기본 통제 사유</label>
+                    <select class="form-select" style="background:#ffffff;" id="sel-project-reason">
+                      ${['협력사 전체 휴무', '특정 상품 공급 중단', '물류·배송 운영 중단', '주문 접수 중단', '기타'].map(r => `<option value="${r}" ${project.reason === r ? 'selected' : ''}>${r}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="form-label">비고 (메모)</label>
+                    <input type="text" class="form-input" style="background:#ffffff;" id="inp-project-remarks" value="${escapeHtml(project.remarks || '')}" placeholder="특이사항 메모">
+                  </div>
+                </div>
+              </div>
+            ` : ''}
             <div id="project-supplier-cards" style="display:flex; flex-direction:column; gap:12px;">
               ${renderProjectSupplierCards(singleConfigList, ws)}
             </div>
@@ -10871,12 +11069,12 @@ module.exports = {
             const sizeKb = rawText ? (rawText.length / 1024).toFixed(0) : '0';
             return `
               ${isLargeRaw ? `
-                <div class="notice-box notice-success" style="flex-direction:column; gap:8px; padding:12px 14px; margin-bottom:10px;">
-                  <div>
+                <div class="notice-box notice-success" style="flex-direction:column; gap:8px; padding:12px 14px; margin-bottom:10px; max-width:100%; overflow:hidden; box-sizing:border-box;">
+                  <div style="min-width:0; word-break:keep-all;">
                     <strong>✓ 대용량 엑셀 데이터 안전 보관 중</strong> — 전체 <strong>${parsed.rows.length.toLocaleString()}행 (${rawLines.length.toLocaleString()}줄 · ${Number(sizeKb) >= 1024 ? `${(rawText.length / 1048576).toFixed(1)}MB` : `${sizeKb}KB`})</strong>이 메모리에 정상 반영되어 있습니다.
                     다른 영역(A·B·C)으로 이동해도 절대 잘리지 않으며, 아래 칸에 새 데이터를 붙여넣거나 상단 [비우기]를 누를 때만 교체됩니다.
                   </div>
-                  <pre style="margin:0; padding:8px 10px; background:#ffffff; border:1px solid var(--border); border-radius:8px; font-size:11px; max-height:110px; overflow:auto; color:#475569; white-space:pre;">${escapeHtml(previewSnippet)}\n... (이하 ${(rawLines.length - 8).toLocaleString()}줄 생략)</pre>
+                  <pre style="margin:0; padding:8px 10px; width:100%; max-width:100%; min-width:0; box-sizing:border-box; background:#ffffff; border:1px solid var(--border); border-radius:8px; font-size:11px; max-height:110px; overflow:auto; color:#475569; white-space:pre;">${escapeHtml(previewSnippet)}\n... (이하 ${(rawLines.length - 8).toLocaleString()}줄 생략)</pre>
                 </div>
                 <div class="form-group">
                   <textarea class="form-textarea" id="tsv-input-textarea" rows="3" data-large-preview="true" placeholder="새 엑셀 데이터로 교체하려면 여기에 Ctrl+V로 붙여넣으세요 (기존 ${parsed.rows.length.toLocaleString()}행 안전 보관 중)..."></textarea>
@@ -11128,6 +11326,8 @@ module.exports = {
         if (res.status === 'EXCLUDED') return false;
         if (STATE.matchingFilter === 'issues' && res.status === 'SUCCESS') return false;
         if (STATE.matchingFilter === 'success' && res.status !== 'SUCCESS') return false;
+        if (STATE.matchingFilter === 'review' && res.status !== 'REVIEW') return false;
+        if (STATE.matchingFilter === 'failed' && (res.status === 'SUCCESS' || res.status === 'REVIEW')) return false;
       }
       const r = res.row;
       if (prodQ) {
@@ -11324,36 +11524,37 @@ module.exports = {
       </div>
 
       <div class="grid-4" style="margin-bottom:14px;">
-        <div class="stat-card">
+        <div class="stat-card" onclick="app.jumpMatchingFilter('success')" style="cursor:pointer; transition:all 0.15s; ${STATE.matchingFilter === 'success' ? 'border:2px solid var(--success); background:var(--success-bg);' : ''}">
           <span class="stat-title">매칭 성공 (계산 포함)</span>
           <span class="stat-value" style="color:var(--success);">${summary.successCount}건</span>
-          <span class="stat-sub">일배 직공급 · 간선 원공급 추적 · 수동 지정</span>
+          <span class="stat-sub">클릭하면 아래 목록 필터링</span>
         </div>
-        <div class="stat-card">
+        <div class="stat-card" onclick="app.jumpMatchingFilter('review')" style="cursor:pointer; transition:all 0.15s; ${STATE.matchingFilter === 'review' ? 'border:2px solid var(--warning); background:var(--warning-bg);' : ''}">
           <span class="stat-title">검토 필요</span>
           <span class="stat-value" style="color:var(--warning);">${summary.reviewCount}건</span>
-          <span class="stat-sub">공급업체코드 누락 등</span>
+          <span class="stat-sub">공급업체코드 누락 등 · 클릭해 보기</span>
         </div>
-        <div class="stat-card">
+        <div class="stat-card" onclick="app.jumpMatchingFilter('failed')" style="cursor:pointer; transition:all 0.15s; ${STATE.matchingFilter === 'failed' || STATE.matchingFilter === 'issues' ? 'border:2px solid var(--danger); background:var(--danger-bg);' : ''}">
           <span class="stat-title">매칭 실패 / 복수 업체 충돌</span>
           <span class="stat-value" style="color:${summary.failedCount > 0 ? 'var(--danger)' : 'var(--success)'};">${summary.failedCount}건</span>
-          <span class="stat-sub">지정하거나 대상 외면 따로 빼두세요</span>
+          <span class="stat-sub">클릭해 지정하거나 따로 빼두기</span>
         </div>
-        <div class="stat-card">
+        <div class="stat-card" onclick="app.jumpMatchingFilter('excluded')" style="cursor:pointer; transition:all 0.15s; ${STATE.matchingFilter === 'excluded' ? 'border:2px solid var(--secondary); background:var(--surface-sub);' : ''}">
           <span class="stat-title">제외 보관함 (따로 빼둠)</span>
           <span class="stat-value" style="color:var(--secondary);">${summary.excludedCount || 0}건</span>
-          <span class="stat-sub">언제든 복원 또는 TSV 다운로드 가능</span>
+          <span class="stat-sub">클릭해 복원 또는 다운로드</span>
         </div>
       </div>
 
       <!-- 상태 빠른 필터 + 연동형 다중 컬럼 필터 바 (리스트에 있는 값만 표시) -->
-      <div class="filter-bar" style="flex-direction:column; align-items:stretch; gap:10px;">
+      <div id="matching-filter-anchor" class="filter-bar" style="flex-direction:column; align-items:stretch; gap:10px;">
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button class="btn ${STATE.matchingFilter === 'all' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('all')">전체 활성 (${summary.activeCount !== undefined ? summary.activeCount : summary.totalCount})</button>
-            <button class="btn ${STATE.matchingFilter === 'issues' ? 'btn-danger' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('issues')">⚠ 실패·충돌·검토만 (${issueCount})</button>
-            <button class="btn ${STATE.matchingFilter === 'success' ? 'btn-success' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('success')">✓ 성공만 (${summary.successCount})</button>
-            <button class="btn ${STATE.matchingFilter === 'excluded' ? 'btn-warning' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('excluded')">📦 제외 보관함 (${summary.excludedCount || 0})</button>
+            <button class="btn ${STATE.matchingFilter === 'success' ? 'btn-success' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('success')">✓ 매칭 성공 (${summary.successCount})</button>
+            <button class="btn ${STATE.matchingFilter === 'review' ? 'btn-warning' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('review')">🔎 검토 필요 (${summary.reviewCount})</button>
+            <button class="btn ${STATE.matchingFilter === 'failed' || STATE.matchingFilter === 'issues' ? 'btn-danger' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('failed')">⚠ 매칭 실패·충돌 (${summary.failedCount})</button>
+            <button class="btn ${STATE.matchingFilter === 'excluded' ? 'btn-soft' : 'btn-secondary'} btn-sm" onclick="app.setMatchingFilter('excluded')">📦 제외 보관함 (${summary.excludedCount || 0})</button>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <select class="form-select" style="width:105px; padding:4px 6px; font-size:11.5px;" onchange="app.setMatchingPageSize(this.value)">
@@ -15780,7 +15981,7 @@ module.exports = {
     const onclickAttr = (el.getAttribute && el.getAttribute('onclick')) || '';
     const onchangeAttr = (el.getAttribute && el.getAttribute('onchange')) || '';
     const oninputAttr = (el.getAttribute && el.getAttribute('oninput')) || '';
-    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
+    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|jumpMatchingFilter|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
     if (onclickAttr && safeFnRe.test(onclickAttr.trim())) return true;
     if (onchangeAttr && safeFnRe.test(onchangeAttr.trim())) return true;
     if (oninputAttr && safeFnRe.test(oninputAttr.trim())) return true;
@@ -19301,8 +19502,8 @@ module.exports = {
         recomputeWorkspace(p, ws, { silent: true, preserveEdits: true, skipSave: true });
       }
       STATE.activeSupplierScope = supplierCode || '';
-      if (STATE.activeTab === 'archive') {
-        STATE.activeTab = STATE.lastWorkTab || 'project';
+      if (STATE.activeTab === 'archive' || STATE.activeTab === 'home') {
+        STATE.activeTab = 'project';
       }
       STATE.activeDeliveryDate = 'ALL';
       STATE.selectedTargetIds.clear();
@@ -19315,6 +19516,24 @@ module.exports = {
       const cfg = getActiveScopeConfig(p);
       showToast(cfg ? `[${cfg.supplierName || cfg.supplierCode}] 전용 작업 공간으로 전환했습니다.` : '전체 통합 보기로 전환했습니다.', 'info');
       renderApp();
+    },
+    jumpMatchingFilter(filterKey) {
+      this.setMatchingFilter(filterKey);
+      setTimeout(() => {
+        const anchor = document.getElementById('matching-filter-anchor');
+        if (anchor && anchor.scrollIntoView) {
+          anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 30);
+    },
+    openSupplierStep(supplierCode, tabId) {
+      if (!supplierCode) return;
+      STATE.activeSupplierScope = supplierCode;
+      STATE.activeDeliveryDate = 'ALL';
+      STATE.selectedTargetIds.clear();
+      STATE.selectedMatchKeys.clear();
+      STATE.showProjectBasicInfo = false;
+      this.switchTab(tabId || 'project');
     },
     stepSupplierScope(delta) {
       const p = getActiveProject();
