@@ -7559,6 +7559,7 @@ module.exports = {
     scopePanelOpen: true,
     showHolidayHelper: false,
     showPartialItemPanel: false,
+    showProjectBasicInfo: false,
     matrixShowExcludedByPartial: false,
     auditDetailsOpen: false,
     selectedSupplierCodes: new Set(),
@@ -9339,6 +9340,7 @@ module.exports = {
           ` : ''}
           <button class="btn btn-primary btn-sm" onclick="app.openNewProjectModal()">${isAdmin ? '+ 프로젝트 등록' : '+ 새 프로젝트'}</button>
           <button class="btn btn-ghost-dark btn-sm" onclick="app.loadDemoProject()">샘플</button>
+          <button class="btn btn-ghost-dark btn-sm" onclick="app.openGuideModal()">사용법</button>
           <button class="btn btn-ghost-dark btn-sm" onclick="app.openRulesModal()">규칙</button>
           <button class="user-pill" onclick="app.openAccountModal()" title="내 계정 및 비밀번호 변경">
             <span>${escapeHtml(STATE.currentUser.displayName)}</span>
@@ -9489,7 +9491,7 @@ module.exports = {
                       <button class="btn btn-secondary btn-sm" onclick="app.openAdminMasterProjectModal('${escapeHtml(mp.id)}')">수정</button>
                       <button class="btn btn-danger btn-sm" onclick="app.deleteAdminMasterProject('${escapeHtml(mp.id)}')">삭제</button>
                     ` : ''}
-                    <button class="btn ${isCurrent ? 'btn-soft' : 'btn-primary'} btn-sm" onclick="app.selectActiveProject('${escapeHtml(localProj ? localProj.id : `MASTER::${mp.id}`)}')">
+                    <button class="btn ${isCurrent ? 'btn-soft' : 'btn-primary'} btn-sm" onclick="app.selectActiveProject('${escapeHtml(localProj ? localProj.id : `MASTER::${mp.id}`)}', { goToProject: true })">
                       ${isCurrent ? '계속 작업' : (localProj ? '열기' : '선택해 시작 →')}
                     </button>
                   </div>
@@ -9848,10 +9850,16 @@ module.exports = {
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
-            <span class="card-title">프로젝트 기본 정보 및 고객사 입고통제 · 선마감일 설정</span>
-            <span class="card-subtitle">MD SAP 등록 가능기간과 공급처 통제 가능기간(고객사 입고일)을 구분해 관리하세요.</span>
+            <span class="card-title">프로젝트 기본 정보</span>
+            <span class="card-subtitle">${STATE.showProjectBasicInfo ? '기본 정보를 수정한 뒤 [저장 후 닫기]를 눌러주세요.' : '기본 설정이 잠겨 있습니다. 변경이 필요할 때만 [수정] 버튼을 눌러주세요.'}</span>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            ${STATE.showProjectBasicInfo ? `
+              <button type="button" class="btn btn-primary btn-sm" onclick="app.saveAndCloseProjectBasicInfo()">저장 후 닫기</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="app.toggleProjectBasicInfo(false)">닫기</button>
+            ` : `
+              <button type="button" class="btn btn-soft btn-sm" onclick="app.toggleProjectBasicInfo(true)">✏️ 수정</button>
+            `}
             ${STATE.currentUser && STATE.currentUser.role === 'ADMIN' ? `
               <button class="btn btn-soft btn-sm" onclick="app.syncCurrentProjectToAllMds()" title="현재 프로젝트 정보와 기간을 전체 MD 계정에 즉시 생성·동기화합니다">
                 전 MD 계정에 배포·동기화
@@ -9863,7 +9871,18 @@ module.exports = {
           </div>
         </div>
         <div class="card-body">
-          <!-- 기본 정보 -->
+          ${!STATE.showProjectBasicInfo ? `
+            <!-- 기본 상태: 접힘 요약 바 (수정 버튼을 눌러야 편집 가능) -->
+            <div style="display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; background:var(--surface-sub); border:1px solid var(--border); border-radius:12px; padding:12px 16px; margin-bottom:18px; font-size:12.5px; color:var(--text-main);">
+              <div><strong>${escapeHtml(project.name || '프로젝트')}</strong>${project.managementNo ? ` <span style="color:var(--text-muted);">(${escapeHtml(project.managementNo)})</span>` : ''}</div>
+              <div><span style="color:var(--text-muted);">통제 가능기간:</span> <strong>${escapeHtml(project.controlTargetStartDate || '-')} ~ ${escapeHtml(project.controlTargetEndDate || '-')}</strong></div>
+              <div style="display:inline-flex; align-items:center; gap:6px;"><span style="color:var(--text-muted);">SAP 등록:</span> <strong>${escapeHtml(project.registrationStartDate || '-')} ~ ${escapeHtml(project.registrationEndDate || '-')}</strong> ${renderSapDeadlineBadge(project.registrationStartDate, project.registrationEndDate)}</div>
+              ${(project.noShipmentDates || []).length > 0 ? `<div><span style="color:var(--text-muted);">출고 불가일:</span> <strong>${escapeHtml((project.noShipmentDates || []).join(', '))}</strong></div>` : ''}
+              ${project.assignedMd ? `<div><span style="color:var(--text-muted);">담당 MD:</span> <strong>${escapeHtml(project.assignedMd)}</strong></div>` : ''}
+              ${project.remarks ? `<div><span style="color:var(--text-muted);">비고:</span> ${escapeHtml(project.remarks)}</div>` : ''}
+            </div>
+          ` : `
+          <!-- 기본 정보 (수정 모드 펼침) -->
           <div class="grid-4" style="margin-bottom:14px;">
             <div>
               <label class="form-label">관리번호 (지원팀 공지)</label>
@@ -9917,14 +9936,21 @@ module.exports = {
                   <input type="date" class="form-input" style="background:#ffffff;" id="inp-target-end" value="${escapeHtml(project.controlTargetEndDate || '')}">
                 </div>
                 <div>
-                  <label class="form-label">출고 불가일 (배송없음)</label>
-                  <input type="text" class="form-input" style="background:#ffffff;" id="inp-no-ship-dates" value="${escapeHtml((project.noShipmentDates || []).join(', '))}" placeholder="예: 2026-12-13">
+                  <label class="form-label">출고 불가일 (배송없음 · 여러 날 선택 가능)</label>
+                  <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+                    <input type="date" class="form-input" style="background:#ffffff; flex:1; min-width:130px;" id="inp-no-ship-dates-picker" onchange="app.addNoShipDate('inp-no-ship-dates')">
+                    <button type="button" class="btn btn-soft btn-sm" style="white-space:nowrap;" onclick="app.addNoShipDate('inp-no-ship-dates')">+ 추가</button>
+                  </div>
+                  <input type="text" class="form-input" style="background:#ffffff; font-size:12px;" id="inp-no-ship-dates" value="${escapeHtml((project.noShipmentDates || []).join(', '))}" placeholder="달력 선택 또는 쉼표/범위 입력 (예: 2026-12-13, 2026-12-14)" oninput="app.refreshNoShipChips('inp-no-ship-dates')">
+                  <div id="inp-no-ship-dates-chips" style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;">
+                    ${(project.noShipmentDates || []).map(d => `<span class="badge badge-info" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:11.5px;">${escapeHtml(d)} <button type="button" style="border:none; background:none; color:inherit; cursor:pointer; padding:0; font-weight:700; line-height:1;" onclick="app.removeNoShipDate('inp-no-ship-dates', '${escapeHtml(d)}')" title="삭제">✕</button></span>`).join('')}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="grid-2" style="margin-bottom:18px;">
+          <div class="grid-2" style="margin-bottom:12px;">
             <div>
               <label class="form-label">기본 통제 사유</label>
               <select class="form-select" id="sel-project-reason">
@@ -9938,6 +9964,11 @@ module.exports = {
               <input type="text" class="form-input" id="inp-project-remarks" value="${escapeHtml(project.remarks || '')}" placeholder="특이사항 메모">
             </div>
           </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border);">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="app.toggleProjectBasicInfo(false)">취소 (닫기)</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="app.saveAndCloseProjectBasicInfo()">저장 후 닫기</button>
+          </div>
+          `}
 
           <!-- 엑셀 데이터에서 자동 발견된 협력사 원클릭 추가 -->
           ${discovered.length > 0 ? (() => {
@@ -10271,6 +10302,17 @@ module.exports = {
           </div>
         </div>
 
+        ${cfg.partialMemo ? `
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; background:var(--primary-soft); border:1px solid var(--primary-border); border-radius:10px; padding:8px 12px; margin-bottom:10px;">
+            <div style="font-size:12.5px; color:var(--text-main);">
+              <strong>🎯 1단계 품목 메모:</strong> <span style="color:var(--primary-hover); font-weight:700;">${escapeHtml(cfg.partialMemo)}</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="app.suggestPartialItemsByMemo('${safeCode}', '${escapeHtml(taId)}')" title="1단계에 적은 메모 키워드(예: 엽채류, 과채류)와 일치하는 상품을 엑셀에서 자동으로 찾아 리스트에 추가합니다">
+              ✨ 메모로 자동 걸러내기
+            </button>
+          </div>
+        ` : ''}
+
         <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
           엑셀에서 <strong>상품코드 + 상품명</strong>(또는 상품코드만)을 그대로 복사해 붙여넣고 <strong>[리스트 적용]</strong>을 누르면 해당 품목만 발라내어 통제·선마감합니다.
         </div>
@@ -10439,6 +10481,31 @@ module.exports = {
           </div>
         ` : ''}
 
+        <!-- 통제 범위 선택: 협력사 전체 vs 일부 상품 -->
+        <div style="margin-bottom:12px;">
+          <label class="form-label" style="margin-bottom:6px;">통제 방식 선택</label>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <button type="button"
+              onclick="app.updateSupplierField(${idx}, 'scopeMode', 'ALL')"
+              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${cfg.scopeMode !== 'SPECIFIC' ? 'var(--primary)' : 'var(--border)'}; background:${cfg.scopeMode !== 'SPECIFIC' ? 'var(--primary-soft)' : '#ffffff'}; color:${cfg.scopeMode !== 'SPECIFIC' ? 'var(--primary-hover)' : 'var(--text-main)'};">
+              <span style="font-size:18px; line-height:1;">📦</span>
+              <div>
+                <div style="font-size:13px; font-weight:700;">협력사 전체 통제</div>
+                <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">이 협력사의 모든 상품을 한꺼번에 통제</div>
+              </div>
+            </button>
+            <button type="button"
+              onclick="app.updateSupplierField(${idx}, 'scopeMode', 'SPECIFIC')"
+              style="display:flex; align-items:center; gap:10px; text-align:left; padding:10px 14px; border-radius:10px; cursor:pointer; transition:all 0.15s; border:2px solid ${cfg.scopeMode === 'SPECIFIC' ? 'var(--primary)' : 'var(--border)'}; background:${cfg.scopeMode === 'SPECIFIC' ? 'var(--primary-soft)' : '#ffffff'}; color:${cfg.scopeMode === 'SPECIFIC' ? 'var(--primary-hover)' : 'var(--text-main)'};">
+              <span style="font-size:18px; line-height:1;">🎯</span>
+              <div>
+                <div style="font-size:13px; font-weight:700;">일부 상품만 통제</div>
+                <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">선택한 상품코드 리스트만 골라서 통제</div>
+              </div>
+            </button>
+          </div>
+        </div>
+
         <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
           <div style="width:140px;">
             <label class="form-label">협력사코드 <span style="color:var(--danger);">*</span></label>
@@ -10448,20 +10515,24 @@ module.exports = {
             <label class="form-label">협력사명</label>
             <input type="text" class="form-input" value="${escapeHtml(cfg.supplierName)}" placeholder="예: 농업회사법인 하늘농원" onchange="app.updateSupplierField(${idx}, 'supplierName', this.value)">
           </div>
-          <div style="width:190px;">
-            <label class="form-label">통제 범위</label>
-            <select class="form-select" onchange="app.updateSupplierField(${idx}, 'scopeMode', this.value)">
-              <option value="ALL" ${cfg.scopeMode === 'ALL' ? 'selected' : ''}>전체 상품 통제</option>
-              <option value="SPECIFIC" ${cfg.scopeMode === 'SPECIFIC' ? 'selected' : ''}>일부 품목만 (리스트 붙여넣기)</option>
-            </select>
-          </div>
-          <div style="flex:1; min-width:160px;">
+          <div style="flex:1; min-width:180px;">
             <label class="form-label">통제 사유</label>
             <input type="text" class="form-input" value="${escapeHtml(cfg.reason || '')}" placeholder="예: 협력사 전체 휴무" onchange="app.updateSupplierField(${idx}, 'reason', this.value)">
           </div>
         </div>
 
-        ${cfg.scopeMode === 'SPECIFIC' ? renderPartialItemListBox(cfg, workspace, `step1_${idx}`) : ''}
+        ${cfg.scopeMode === 'SPECIFIC' ? `
+          <div style="background:var(--primary-soft); border:1px solid var(--primary-border); border-radius:12px; padding:12px 14px; margin-bottom:12px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <label class="form-label" style="margin:0; color:var(--primary-hover);">🎯 일부 통제 품목 메모 / 키워드 (예: 엽채류, 과채류, 콩나물, 로메인)</label>
+              <span class="badge badge-info" style="font-size:11px;">상품 리스트 작성은 2단계(엑셀 입력)에서</span>
+            </div>
+            <input type="text" class="form-input" style="background:#ffffff;" value="${escapeHtml(cfg.partialMemo || '')}" placeholder="예: 엽채류, 과채류, 상추, 로메인 (적어두면 2단계에서 자동으로 한 번 더 걸러낼 수 있습니다)" onchange="app.updateSupplierField(${idx}, 'partialMemo', this.value)">
+            <div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">
+              1단계에서는 전체/일부 여부와 대략적인 품목만 메모해 두세요. 실제 상품코드 리스트는 <strong>2단계(엑셀 입력)</strong>에서 붙여넣거나 메모 키워드로 자동 걸러낼 수 있습니다.
+            </div>
+          </div>
+        ` : ''}
 
         <!-- 고객사 입고통제일 / 선마감일 직접 설정 -->
         <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; padding:12px 14px;">
@@ -10625,8 +10696,27 @@ module.exports = {
       suppliers: buildCountOpts(getFilteredInputC('supplier'), i => i.supplierCode || '__EMPTY__', (i, k) => (k === '__EMPTY__' ? '미지정' : `${i.supplierName || k} (${k})`)).sort((a, b) => a.label.localeCompare(b.label))
     } : null;
     const filteredInputCItems = area === 'C' ? getFilteredInputC() : [];
+    const step2SpecificConfigs = scopeCfg
+      ? (scopeCfg.scopeMode === 'SPECIFIC' ? [scopeCfg] : [])
+      : (project.supplierConfigs || []).filter(c => c.scopeMode === 'SPECIFIC');
 
     return `
+      ${step2SpecificConfigs.length > 0 ? `
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-title">🎯 일부 상품 통제 리스트 설정</span>
+              <span class="card-subtitle">1단계에서 [일부 상품만 통제]로 지정한 협력사입니다. 엑셀을 먼저 붙여넣은 뒤 리스트를 입력하거나 [메모로 자동 걸러내기]를 눌러주세요.</span>
+            </div>
+          </div>
+          <div class="card-body">
+            ${step2SpecificConfigs.map((cfg, sIdx) => `
+              ${step2SpecificConfigs.length > 1 ? `<div style="font-size:12.5px; font-weight:700; color:var(--text-main); margin-bottom:6px;">${escapeHtml(cfg.supplierName || cfg.supplierCode)} (${escapeHtml(cfg.supplierCode)})</div>` : ''}
+              ${renderPartialItemListBox(cfg, ws, `step2_${sIdx}`)}
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
@@ -14427,8 +14517,15 @@ module.exports = {
               <input type="text" class="form-input" id="adm-bc-name" value="${escapeHtml(bc.name || '')}" placeholder="예: 2026 가락시장 휴업(12월)" oninput="app.setAdminBroadcastField('name', this.value)">
             </div>
             <div>
-              <label class="form-label">출고 불가일 (배송 없는 날)</label>
-              <input type="text" class="form-input" id="adm-bc-noship" value="${escapeHtml(bc.noShipmentDatesStr || '')}" placeholder="예: 2026-12-13" oninput="app.setAdminBroadcastField('noShipmentDatesStr', this.value)">
+              <label class="form-label">출고 불가일 (배송 없는 날 · 여러 날 선택 가능)</label>
+              <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+                <input type="date" class="form-input" style="background:#ffffff; flex:1; min-width:130px;" id="adm-bc-noship-picker" onchange="app.addNoShipDate('adm-bc-noship')">
+                <button type="button" class="btn btn-soft btn-sm" style="white-space:nowrap;" onclick="app.addNoShipDate('adm-bc-noship')">+ 추가</button>
+              </div>
+              <input type="text" class="form-input" style="font-size:12px;" id="adm-bc-noship" value="${escapeHtml(bc.noShipmentDatesStr || '')}" placeholder="달력 선택 또는 쉼표/범위 입력 (예: 2026-12-13, 2026-12-14)" oninput="app.setAdminBroadcastField('noShipmentDatesStr', this.value); app.refreshNoShipChips('adm-bc-noship');">
+              <div id="adm-bc-noship-chips" style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;">
+                ${(E.noticeParser ? E.noticeParser.parseNoShipmentDates(bc.noShipmentDatesStr || '') : String(bc.noShipmentDatesStr || '').split(/[\s,]+/).filter(Boolean)).map(d => `<span class="badge badge-info" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:11.5px;">${escapeHtml(d)} <button type="button" style="border:none; background:none; color:inherit; cursor:pointer; padding:0; font-weight:700; line-height:1;" onclick="app.removeNoShipDate('adm-bc-noship', '${escapeHtml(d)}')" title="삭제">✕</button></span>`).join('')}
+              </div>
             </div>
           </div>
 
@@ -14802,8 +14899,15 @@ module.exports = {
               </div>
               <div class="grid-2">
                 <div class="form-group">
-                  <label class="form-label">출고 불가일 (배송 없는 날, 선택)</label>
-                  <input type="text" class="form-input" id="inp-mp-noship" value="${escapeHtml(mp && Array.isArray(mp.noShipmentDates) ? mp.noShipmentDates.join(', ') : '')}" placeholder="예: 2026-12-13">
+                  <label class="form-label">출고 불가일 (배송 없는 날 · 여러 날 선택 가능)</label>
+                  <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+                    <input type="date" class="form-input" style="background:#ffffff; flex:1; min-width:130px;" id="inp-mp-noship-picker" onchange="app.addNoShipDate('inp-mp-noship')">
+                    <button type="button" class="btn btn-soft btn-sm" style="white-space:nowrap;" onclick="app.addNoShipDate('inp-mp-noship')">+ 추가</button>
+                  </div>
+                  <input type="text" class="form-input" style="font-size:12px;" id="inp-mp-noship" value="${escapeHtml(mp && Array.isArray(mp.noShipmentDates) ? mp.noShipmentDates.join(', ') : '')}" placeholder="달력 선택 또는 쉼표/범위 입력 (예: 2026-12-13, 2026-12-14)" oninput="app.refreshNoShipChips('inp-mp-noship')">
+                  <div id="inp-mp-noship-chips" style="display:flex; flex-wrap:wrap; gap:5px; margin-top:6px;">
+                    ${(mp && Array.isArray(mp.noShipmentDates) ? mp.noShipmentDates : []).map(d => `<span class="badge badge-info" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:11.5px;">${escapeHtml(d)} <button type="button" style="border:none; background:none; color:inherit; cursor:pointer; padding:0; font-weight:700; line-height:1;" onclick="app.removeNoShipDate('inp-mp-noship', '${escapeHtml(d)}')" title="삭제">✕</button></span>`).join('')}
+                  </div>
                 </div>
                 <div class="form-group">
                   <label class="form-label">비고 (메모)</label>
@@ -15031,6 +15135,71 @@ module.exports = {
             <div class="modal-footer">
               <button class="btn btn-secondary" onclick="app.closeModal()">취소</button>
               <button class="btn btn-success" onclick="app.confirmResolveVerifyItem()">조치 완료 확정</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (STATE.activeModal === 'guide') {
+      return `
+        <div class="modal-overlay" onclick="if(event.target===this) app.closeModal()">
+          <div class="modal-container" style="max-width:740px;">
+            <div class="modal-header">
+              <span class="modal-title">📘 휴일 수발주 통제 초간단 사용법</span>
+              <button class="btn btn-secondary btn-sm" onclick="app.closeModal()">✕</button>
+            </div>
+            <div class="modal-body" style="line-height:1.65; font-size:13px;">
+              <div style="background:var(--primary-soft); border:1px solid var(--primary-border); border-radius:10px; padding:12px 14px; margin-bottom:14px; color:var(--text-main);">
+                <strong>💡 저장 안내:</strong> 로그인한 <strong>내 ID별로 자동 저장</strong>되며, 다른 PC에서 같은 ID로 접속해도 작업 내용이 그대로 이어집니다. 여러 명이 동시에 써도 서로 섞이지 않습니다.
+              </div>
+
+              <div style="font-weight:700; font-size:14px; margin-bottom:8px; color:var(--text-main);">1단계 · 프로젝트·휴무일 (전체 통제 vs 일부 상품 통제)</div>
+              <table class="rule-table" style="margin-bottom:12px;">
+                <thead>
+                  <tr><th style="width:160px;">통제 방식</th><th style="width:170px;">언제 쓰나요?</th><th>사용 방법</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>📦 협력사 전체 통제</strong></td>
+                    <td>협력사가 <strong>통째로</strong> 쉴 때</td>
+                    <td>기본 선택 상태 그대로 두고 아래 달력에서 통제일·선마감일만 클릭</td>
+                  </tr>
+                  <tr>
+                    <td><strong>🎯 일부 상품만 통제</strong></td>
+                    <td>협력사 중 <strong>특정 상품만</strong> 쉴 때</td>
+                    <td>1단계에서 <strong>[🎯 일부 상품만 통제]</strong> 선택 + 품목 메모(예: 엽채류, 과채류) 입력 → <strong>2단계(엑셀 입력)</strong>에서 상품 리스트 붙여넣기 또는 <strong>[✨ 메모로 자동 걸러내기]</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+              <ul style="margin:0 0 14px 18px; color:var(--text-sub); font-size:12.5px;">
+                <li><strong>출고 불가일 (배송 없는 날):</strong> 달력에서 날짜를 고르면 태그로 여러 날이 자동 추가됩니다. (쉼표나 <code>~</code> 기간 직접 입력도 가능)</li>
+                <li><strong>입고통제 ↔ 선마감 전환:</strong> 설정한 날짜 칩을 클릭하면 입고통제와 선마감이 서로 바뀝니다.</li>
+                <li><strong>정상 출고 협력사:</strong> 통제가 필요 없으면 <code>해당없음</code>으로 체크해 두세요.</li>
+              </ul>
+
+              <div style="font-weight:700; font-size:14px; margin-bottom:6px; color:var(--text-main);">2~5단계 · 순서대로 따라하기</div>
+              <div style="display:grid; gap:8px; margin-bottom:14px;">
+                <div style="background:var(--surface-sub); border-radius:8px; padding:9px 12px;">
+                  <strong>2단계 · 엑셀 입력:</strong> ERP 수발주 엑셀을 <code>Ctrl+A → Ctrl+C</code> 후 A/B/C 칸에 <code>Ctrl+V</code> (협력사가 여러 곳이면 상단 협력사 탭에서 각각 입력)
+                </div>
+                <div style="background:var(--surface-sub); border-radius:8px; padding:9px 12px;">
+                  <strong>3단계 · 협력사 매칭:</strong> 빨간 느낌표(<code>!</code>)가 뜬 항목만 눌러 협력사를 지정 (없으면 바로 다음 단계로!)
+                </div>
+                <div style="background:var(--surface-sub); border-radius:8px; padding:9px 12px;">
+                  <strong>4단계 · 입고통제·선마감:</strong> 자동 계산된 결과를 표/리스트로 확인 (일부 상품 통제 시 빠진 유사 상품도 자동 점검)
+                </div>
+                <div style="background:var(--surface-sub); border-radius:8px; padding:9px 12px;">
+                  <strong>5단계 · ERP 복사:</strong> 입고일자별 <strong>복사</strong> 버튼을 눌러 ERP에 바로 붙여넣기 (복사한 날짜는 자동 체크)
+                </div>
+              </div>
+
+              <div style="font-size:12px; color:var(--text-muted);">
+                * 잘못 입력했을 때는 우측 <strong>🗑 이 단계 비우기</strong> 버튼으로 해당 단계만 초기화할 수 있으며, 처음이라면 상단 <strong>샘플</strong> 버튼으로 연습해 보세요.
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-primary" onclick="app.closeModal()">확인</button>
             </div>
           </div>
         </div>
@@ -15522,7 +15691,7 @@ module.exports = {
     const onclickAttr = (el.getAttribute && el.getAttribute('onclick')) || '';
     const onchangeAttr = (el.getAttribute && el.getAttribute('onchange')) || '';
     const oninputAttr = (el.getAttribute && el.getAttribute('oninput')) || '';
-    const safeFnRe = /^app\.(switchTab|setSupplierScope|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
+    const safeFnRe = /^app\.(switchTab|setSupplierScope|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
     if (onclickAttr && safeFnRe.test(onclickAttr.trim())) return true;
     if (onchangeAttr && safeFnRe.test(onchangeAttr.trim())) return true;
     if (oninputAttr && safeFnRe.test(oninputAttr.trim())) return true;
@@ -15704,8 +15873,9 @@ module.exports = {
     loadDemoProject,
 
     // 프로젝트 관리
-    selectActiveProject(projectId) {
+    selectActiveProject(projectId, opts) {
       if (!projectId) return;
+      const goToProject = Boolean(opts && opts.goToProject);
       if (String(projectId).startsWith('MASTER::')) {
         const mpId = String(projectId).slice(8);
         const mp = (STATE.masterProjects || []).find(m => m.id === mpId);
@@ -15719,15 +15889,21 @@ module.exports = {
         STATE.activeDeliveryDate = 'ALL';
         STATE.selectedTargetIds.clear();
         STATE.matrixStartDate = '';
+        STATE.showProjectBasicInfo = false;
         syncUiCursors();
         saveStateToStorage({ immediate: true });
         showToast(created
           ? `관리자 등록 프로젝트 [${project.name}] 작업을 시작합니다. 본인 담당 협력사를 추가해 주세요.`
           : `프로젝트를 전환했습니다: ${project.name}`);
-        if (created && (STATE.activeTab === 'home' || STATE.activeTab === 'archive')) {
+        if (goToProject || (created && (STATE.activeTab === 'home' || STATE.activeTab === 'archive'))) {
           STATE.activeTab = 'project';
         }
         renderApp();
+        return;
+      }
+      if (STATE.activeProjectId === projectId && goToProject) {
+        STATE.showProjectBasicInfo = false;
+        this.switchTab('project');
         return;
       }
       STATE.activeProjectId = projectId;
@@ -15735,10 +15911,14 @@ module.exports = {
       STATE.activeDeliveryDate = 'ALL';
       STATE.selectedTargetIds.clear();
       STATE.matrixStartDate = '';
+      STATE.showProjectBasicInfo = false;
       syncUiCursors();
       saveStateToStorage();
       const cur = getActiveProject();
       showToast(`프로젝트를 전환했습니다: ${cur ? cur.name : ''}`);
+      if (goToProject) {
+        STATE.activeTab = 'project';
+      }
       renderApp();
     },
     openNewProjectModal() {
@@ -15781,6 +15961,7 @@ module.exports = {
       setVal('inp-mp-rstart', n.registrationStartDate || '');
       setVal('inp-mp-rend', n.registrationEndDate || '');
       setVal('inp-mp-noship', (n.noShipmentDates || []).join(', '));
+      this.refreshNoShipChips('inp-mp-noship');
       showToast(`지원팀 공지 표가 자동 채워졌습니다: ${n.name}`);
     },
     async submitAdminMasterProject() {
@@ -16063,10 +16244,31 @@ module.exports = {
         showToast('로컬 오프라인 모드에서는 관리자 탭에서 배포해 주세요.', 'info');
       }
     },
+    toggleProjectBasicInfo(open) {
+      STATE.showProjectBasicInfo = typeof open === 'boolean' ? open : !STATE.showProjectBasicInfo;
+      renderApp();
+    },
+    async saveAndCloseProjectBasicInfo() {
+      const nameEl = document.getElementById('inp-project-name');
+      if (!nameEl) {
+        STATE.showProjectBasicInfo = false;
+        renderApp();
+        return;
+      }
+      if (!(nameEl.value || '').trim()) {
+        showToast('프로젝트명을 입력해 주세요.', 'error');
+        return;
+      }
+      await this.saveProjectBasicInfo();
+      STATE.showProjectBasicInfo = false;
+      renderApp();
+    },
     async saveProjectBasicInfo() {
       const p = getActiveProject();
-      const name = (document.getElementById('inp-project-name').value || '').trim();
-      const holidayName = (document.getElementById('inp-holiday-name').value || '').trim() || name;
+      const nameEl = document.getElementById('inp-project-name');
+      if (!p || !nameEl) return;
+      const name = (nameEl.value || '').trim();
+      const holidayName = (document.getElementById('inp-holiday-name')?.value || '').trim() || name;
       if (!name) {
         showToast('프로젝트명을 입력해 주세요.', 'error');
         return;
@@ -19786,7 +19988,149 @@ module.exports = {
       }
     },
 
+    // 1단계 품목 메모(예: 엽채류, 과채류 등)로 2단계 엑셀 품목 자동 추천·걸러내기
+    suggestPartialItemsByMemo(supplierCode, textareaId) {
+      const p = getActiveProject();
+      const ws = getWorkspace();
+      if (!p || !ws) return;
+      const cfg = (p.supplierConfigs || []).find(c => c.supplierCode === supplierCode);
+      if (!cfg) return;
+      const memo = String(cfg.partialMemo || '').trim();
+      if (!memo) {
+        showToast('1단계에서 품목 메모(예: 엽채류, 과채류)를 먼저 입력해 주세요.', 'info');
+        return;
+      }
+
+      // 카테고리 대표 키워드 확장 사전 (식자재 SCM 실무용)
+      const categoryDict = {
+        '엽채': ['상추', '로메인', '치커리', '청경채', '깻잎', '시금치', '배추', '양배추', '알배기', '봄동', '케일', '루꼴라', '뉴그린', '적근대', '근대', '겨자채', '비타민', '쑥갓', '부추', '미나리', '유채', '아욱', '쌈채', '모듬쌈', '샐러드', '양상추', '적채', '방울양배추', '청로메인', '적로메인', '포기상추', '청상추', '적상추'],
+        '과채': ['토마토', '방울토마토', '오이', '호박', '애호박', '주키니', '단호박', '가지', '고추', '청양고추', '풋고추', '오이고추', '꽈리고추', '홍고추', '피망', '파프리카', '딸기', '수박', '참외', '멜론', '옥수수'],
+        '근채': ['무', '당근', '감자', '고구마', '연근', '우엉', '도라지', '더덕', '마', '비트', '순무', '무청', '래디쉬', '콜라비'],
+        '양채': ['양파', '대파', '쪽파', '실파', '마늘', '깐마늘', '다진마늘', '생강', '부추', '셀러리', '브로콜리', '콜리플라워', '아스파라거스', '파슬리', '바질', '로즈마리', '딜', '민트'],
+        '버섯': ['느타리', '새송이', '팽이', '표고', '양송이', '만가닥', '목이', '백목이', '황금팽이', '노루궁뎅이', '능이', '송이', '버섯'],
+        '나물': ['콩나물', '숙주', '고사리', '취나물', '도라지', '시래기', '곤드레', '냉이', '달래', '두릅', '참나물', '돌나물', '세발나물', '방풍나물', '유채나물', '새싹', '무순', '어린잎'],
+        '과일': ['사과', '배', '감귤', '귤', '오렌지', '레몬', '자몽', '바나나', '포도', '샤인머스켓', '복숭아', '자두', '키위', '망고', '파인애플', '블루베리', '체리', '감', '단감'],
+        '두부': ['두부', '순두부', '연두부', '부침두부', '찌개두부', '유부', '콩비지', '묵', '도토리묵', '청포묵'],
+        '축산': ['한우', '소고기', '우육', '돼지', '돈육', '삼겹', '목살', '앞다리', '뒷다리', '항정', '갈비', '닭', '계육', '닭가슴', '닭다리', '오리', '계란', '달걀', '란'],
+        '수산': ['고등어', '삼치', '갈치', '연어', '오징어', '낙지', '주꾸미', '문어', '새우', '꽃게', '바지락', '홍합', '전복', '굴', '멸치', '어묵', '맛살', '김', '미역', '다시마']
+      };
+
+      const rawTokens = memo.split(/[,/\s·|+]+/).map(t => t.trim()).filter(Boolean);
+      const expandedKeywords = new Set();
+      for (const tok of rawTokens) {
+        expandedKeywords.add(tok.toLowerCase());
+        const base = tok.replace(/류$/, '');
+        if (base && base.length >= 2) expandedKeywords.add(base.toLowerCase());
+        for (const [catKey, words] of Object.entries(categoryDict)) {
+          if (tok.includes(catKey) || base === catKey) {
+            words.forEach(w => expandedKeywords.add(w.toLowerCase()));
+          }
+        }
+      }
+
+      // 해당 협력사 엑셀(A/B/C)에서 전체 SKU 수집
+      const skuMap = new Map();
+      const collectRows = (rows) => {
+        if (!Array.isArray(rows)) return;
+        for (const r of rows) {
+          const pc = String(r.productCode || '').trim();
+          if (!pc) continue;
+          const pn = String(r.productName || '').trim();
+          if (!skuMap.has(pc) || (!skuMap.get(pc) && pn)) {
+            skuMap.set(pc, pn);
+          }
+        }
+      };
+      const pA = getScopedParsedArea(ws, 'A');
+      const pB = getScopedParsedArea(ws, 'B');
+      const pC = getScopedParsedArea(ws, 'C');
+      collectRows(pA && pA.rows);
+      collectRows(pB && pB.rows);
+      collectRows(pC && pC.rows);
+
+      if (skuMap.size === 0) {
+        showToast('먼저 아래에 ERP 엑셀 데이터를 붙여넣어 주세요. 엑셀이 있으면 메모 키워드로 자동 걸러낼 수 있습니다.', 'info');
+        return;
+      }
+
+      const keywords = Array.from(expandedKeywords);
+      const matchedLines = [];
+      for (const [pc, pn] of skuMap.entries()) {
+        const hay = `${pc} ${pn}`.toLowerCase();
+        if (keywords.some(kw => hay.includes(kw))) {
+          matchedLines.push(pn ? `${pc}\t${pn}` : pc);
+        }
+      }
+
+      if (matchedLines.length === 0) {
+        showToast(`메모(${memo})와 일치하는 상품을 엑셀에서 찾지 못했습니다. 키워드를 확인하거나 직접 붙여넣어 주세요.`, 'warning');
+        return;
+      }
+
+      const ta = document.getElementById(textareaId);
+      const prevRaw = ta ? (ta.value || '').trim() : buildPartialRawTextFromConfig(cfg);
+      const combined = prevRaw ? `${prevRaw}\n${matchedLines.join('\n')}` : matchedLines.join('\n');
+      if (ta) ta.value = combined;
+      this.applySupplierPartialList(supplierCode, textareaId);
+      showToast(`✨ 메모(${memo}) 기준으로 ${matchedLines.length}개 품목을 자동 걸러내어 반영했습니다!`);
+    },
+
+    // 출고 불가일 멀티 날짜 선택 헬퍼 (달력 + 태그 칩)
+    refreshNoShipChips(inputId) {
+      const inp = document.getElementById(inputId);
+      const box = document.getElementById(`${inputId}-chips`);
+      if (!inp || !box) return;
+      const raw = (inp.value || '').trim();
+      const dates = E.noticeParser
+        ? E.noticeParser.parseNoShipmentDates(raw)
+        : raw.split(/[\s,]+/).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+      const unique = Array.from(new Set(dates)).sort();
+      box.innerHTML = unique.map(d =>
+        `<span class="badge badge-info" style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; font-size:11.5px;">${escapeHtml(d)} <button type="button" style="border:none; background:none; color:inherit; cursor:pointer; padding:0; font-weight:700; line-height:1;" onclick="app.removeNoShipDate('${escapeHtml(inputId)}', '${escapeHtml(d)}')" title="삭제">✕</button></span>`
+      ).join('');
+    },
+    addNoShipDate(inputId) {
+      const picker = document.getElementById(`${inputId}-picker`);
+      const inp = document.getElementById(inputId);
+      if (!picker || !inp) return;
+      const picked = (picker.value || '').trim();
+      if (!picked) {
+        showToast('달력에서 추가할 날짜를 먼저 선택해 주세요.', 'info');
+        return;
+      }
+      const raw = (inp.value || '').trim();
+      const existing = E.noticeParser
+        ? E.noticeParser.parseNoShipmentDates(raw)
+        : raw.split(/[\s,]+/).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+      const merged = Array.from(new Set([...existing, picked])).sort();
+      inp.value = merged.join(', ');
+      picker.value = '';
+      if (inputId === 'adm-bc-noship') {
+        this.setAdminBroadcastField('noShipmentDatesStr', inp.value);
+      }
+      this.refreshNoShipChips(inputId);
+    },
+    removeNoShipDate(inputId, dateStr) {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const raw = (inp.value || '').trim();
+      const existing = E.noticeParser
+        ? E.noticeParser.parseNoShipmentDates(raw)
+        : raw.split(/[\s,]+/).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+      const next = existing.filter(d => d !== dateStr);
+      inp.value = next.join(', ');
+      if (inputId === 'adm-bc-noship') {
+        this.setAdminBroadcastField('noShipmentDatesStr', inp.value);
+      }
+      this.refreshNoShipChips(inputId);
+    },
+
     // 공용 모달
+    openGuideModal() {
+      STATE.activeModal = 'guide';
+      STATE.modalData = {};
+      renderApp();
+    },
     openRulesModal() {
       STATE.activeModal = 'rules';
       STATE.modalData = {};
