@@ -8739,7 +8739,13 @@ module.exports = {
     if (!project) return;
 
     const configs = project.supplierConfigs || [];
-    if (STATE.activeSupplierScope && !configs.some(c => c.supplierCode === STATE.activeSupplierScope)) {
+    const validConfigs = configs.filter(c => c.supplierCode);
+    if (validConfigs.length > 0) {
+      if (!STATE.activeSupplierScope || !validConfigs.some(c => c.supplierCode === STATE.activeSupplierScope)) {
+        const preferred = validConfigs.find(c => !c.noControlNeeded) || validConfigs[0];
+        STATE.activeSupplierScope = preferred.supplierCode;
+      }
+    } else {
       STATE.activeSupplierScope = '';
     }
 
@@ -9253,10 +9259,6 @@ module.exports = {
           <span class="supplier-scope-label">작업 협력사</span>
           <div class="supplier-pill-group">
             ${configs.length > 0 ? `
-              <button class="supplier-scope-pill ${!isArchiveTab && activeCode === '' ? 'active' : ''}" onclick="app.setSupplierScope('')">
-                <span>전체 통합</span>
-                <span class="pill-count">${configs.length}곳${totalCount > 0 ? ` · ${totalCount}건` : ''}</span>
-              </button>
               ${configs.map(cfg => {
                 const comp = ws.supplierComputed && ws.supplierComputed[cfg.supplierCode];
                 const ownMatched = comp && comp.matchSummary
@@ -9269,7 +9271,7 @@ module.exports = {
                 const isNoCtrl = Boolean(cfg.noControlNeeded);
                 const isAct = !isArchiveTab && activeCode === cfg.supplierCode;
                 return `
-                  <button class="supplier-scope-pill ${isAct ? 'active' : ''}" onclick="app.setSupplierScope('${escapeHtml(cfg.supplierCode)}')" title="${escapeHtml(cfg.supplierName || cfg.supplierCode)} (${escapeHtml(cfg.supplierCode)})">
+                  <button class="supplier-scope-pill ${isAct ? 'active' : ''}" data-scope-code="${escapeHtml(cfg.supplierCode)}" onclick="app.setSupplierScope('${escapeHtml(cfg.supplierCode)}')" title="${escapeHtml(cfg.supplierName || cfg.supplierCode)} (${escapeHtml(cfg.supplierCode)})">
                     <span class="supplier-dot ${isNoCtrl || cnt > 0 ? 'ready' : 'empty'}"></span>
                     <span>${escapeHtml(cfg.supplierName || cfg.supplierCode)}</span>
                     <span class="pill-count">${isNoCtrl ? '해당없음' : (cnt > 0 ? `${cnt}건` : '입력 전')}</span>
@@ -9309,6 +9311,13 @@ module.exports = {
     }
 
     const project = getActiveProject();
+    if (project) {
+      const validSup = (project.supplierConfigs || []).filter(c => c.supplierCode);
+      if (validSup.length > 0 && (!STATE.activeSupplierScope || !validSup.some(c => c.supplierCode === STATE.activeSupplierScope))) {
+        const pref = validSup.find(c => !c.noControlNeeded) || validSup[0];
+        STATE.activeSupplierScope = pref.supplierCode;
+      }
+    }
     const ws = getWorkspace();
     const steps = getStepStates();
     const c = steps.counts || {};
@@ -10448,7 +10457,7 @@ module.exports = {
       const activeMode = cfg.noControlNeeded ? 'NONE' : (cfg.scopeMode === 'SPECIFIC' ? 'SPECIFIC' : 'ALL');
 
       return `
-      <div class="supplier-config-card ${isFocused ? 'focused' : ''}">
+      <div class="supplier-config-card ${isFocused ? 'focused' : ''}" data-supplier-card="${escapeHtml(code)}" onclick="app.focusSupplierCard('${escapeHtml(code)}')" style="cursor:pointer; transition:border-color 0.15s, box-shadow 0.15s; ${isFocused ? 'border:2px solid var(--primary); box-shadow:0 4px 16px rgba(49,130,246,0.14);' : ''}">
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin:-4px -4px 14px -4px; padding:12px 16px; border-radius:12px; background:${activeMode === 'NONE' ? 'linear-gradient(90deg, #e7f7f0 0%, #f8fafc 100%)' : 'linear-gradient(90deg, #e8f3ff 0%, #f8fafc 100%)'}; border-left:5px solid ${activeMode === 'NONE' ? 'var(--success)' : 'var(--primary)'};">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span style="display:inline-flex; align-items:center; justify-content:center; min-width:26px; height:26px; padding:0 7px; border-radius:8px; background:${activeMode === 'NONE' ? 'var(--success)' : 'var(--primary)'}; color:#ffffff; font-size:12px; font-weight:800;">${idx + 1}</span>
@@ -14396,13 +14405,34 @@ module.exports = {
   // 공통 하단 스텝 바 (임시저장 버튼 포함)
   // ==========================================
   function renderStepFooter({ prevTab, prevLabel, hint, nextTab, nextLabel }) {
+    const project = getActiveProject();
+    const scopeCfg = getActiveScopeConfig(project);
+    const supFullName = scopeCfg ? (scopeCfg.supplierName || scopeCfg.supplierCode) : '';
+    const supShort = supFullName.length > 14 ? `${supFullName.slice(0, 14)}…` : supFullName;
+    const isStep5 = STATE.activeTab === 'export';
+    const otherSuppliers = (project && Array.isArray(project.supplierConfigs))
+      ? project.supplierConfigs.filter(c => c.supplierCode && !c.noControlNeeded && c.supplierCode !== (scopeCfg && scopeCfg.supplierCode))
+      : [];
+    const nextSup = otherSuppliers[0] || null;
+    const nextBtnText = (supShort && ['input', 'matching', 'review', 'export'].includes(nextTab))
+      ? `[${supShort}] ${nextLabel} →`
+      : `${nextLabel} →`;
+
     return `
       <div class="step-footer-bar">
         <button class="btn btn-secondary" onclick="app.switchTab('${prevTab}')">← ${escapeHtml(prevLabel)}</button>
-        <div class="step-footer-hint">${escapeHtml(hint)}</div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div class="step-footer-hint" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center;">
+          ${supFullName ? `<span id="step-footer-active-supplier" class="badge badge-info" style="font-size:12px; padding:4px 10px;">📌 선택 협력사: ${escapeHtml(supFullName)}</span>` : ''}
+          <span>${escapeHtml(hint)}</span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button class="btn btn-soft" onclick="app.saveDraftNow()">임시저장</button>
-          <button class="btn btn-primary" onclick="app.switchTab('${nextTab}')">${escapeHtml(nextLabel)} →</button>
+          ${isStep5 && nextSup ? `
+            <button class="btn btn-soft" onclick="app.enterSupplierWorkspace('${escapeHtml(nextSup.supplierCode)}')" title="다음 협력사의 엑셀 입력 화면으로 바로 이동">
+              다음 협력사 (${escapeHtml((nextSup.supplierName || nextSup.supplierCode).slice(0, 10))}) →
+            </button>
+          ` : ''}
+          <button class="btn btn-primary" id="step-footer-next-btn" data-base-label="${escapeHtml(nextLabel)}" data-next-tab="${escapeHtml(nextTab)}" onclick="app.switchTab('${nextTab}')">${escapeHtml(nextBtnText)}</button>
         </div>
       </div>
     `;
@@ -19253,6 +19283,36 @@ module.exports = {
       const cfg = getActiveScopeConfig(p);
       showToast(cfg ? `[${cfg.supplierName || cfg.supplierCode}] 전용 작업 공간으로 전환했습니다.` : '전체 통합 보기로 전환했습니다.', 'info');
       renderApp();
+    },
+    focusSupplierCard(supplierCode) {
+      if (!supplierCode || STATE.activeSupplierScope === supplierCode) return;
+      STATE.activeSupplierScope = supplierCode;
+      STATE.activeDeliveryDate = 'ALL';
+      STATE.selectedTargetIds.clear();
+      // 입력 포커스 깨짐 없이 선택 테두리·상단 바·하단 버튼 텍스트 즉시 동기화
+      document.querySelectorAll('[data-supplier-card]').forEach(el => {
+        const isMe = el.getAttribute('data-supplier-card') === supplierCode;
+        el.classList.toggle('focused', isMe);
+        el.style.border = isMe ? '2px solid var(--primary)' : '';
+        el.style.boxShadow = isMe ? '0 4px 16px rgba(49,130,246,0.14)' : '';
+      });
+      document.querySelectorAll('.supplier-scope-pill[data-scope-code]').forEach(el => {
+        el.classList.toggle('active', el.getAttribute('data-scope-code') === supplierCode);
+      });
+      const p = getActiveProject();
+      const cfg = p && (p.supplierConfigs || []).find(c => c.supplierCode === supplierCode);
+      const fullName = cfg ? (cfg.supplierName || cfg.supplierCode) : supplierCode;
+      const shortName = fullName.length > 14 ? `${fullName.slice(0, 14)}…` : fullName;
+      const badgeEl = document.getElementById('step-footer-active-supplier');
+      if (badgeEl) badgeEl.textContent = `📌 선택 협력사: ${fullName}`;
+      const nextBtn = document.getElementById('step-footer-next-btn');
+      if (nextBtn) {
+        const baseLabel = nextBtn.getAttribute('data-base-label') || '';
+        const nextTab = nextBtn.getAttribute('data-next-tab') || '';
+        if (['input', 'matching', 'review', 'export'].includes(nextTab)) {
+          nextBtn.textContent = `[${shortName}] ${baseLabel} →`;
+        }
+      }
     },
     enterSupplierWorkspace(supplierCode) {
       if (!supplierCode) return;
