@@ -11420,12 +11420,12 @@ module.exports = {
 
       ${renderStepFooter({
         prevTab: 'input',
-        prevLabel: '엑셀 입력',
+        prevLabel: '2단계: 엑셀 입력',
         hint: scopedMatch && (scopedMatch.failedCount + scopedMatch.reviewCount) > 0
           ? `미해결 매칭 실패·충돌 건(${scopedMatch.failedCount + scopedMatch.reviewCount}건)은 수동 지정하거나 제외 보관함으로 이동할 수 있습니다.`
           : '모든 협력사 매칭이 확인되었습니다. 다음 단계에서 입고통제와 선마감을 지정하세요.',
         nextTab: 'review',
-        nextLabel: '입고통제·선마감 지정'
+        nextLabel: '4단계: 입고통제·선마감'
       })}
     `;
   }
