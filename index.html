@@ -1848,20 +1848,69 @@ window.__HOC_FIREBASE_CONFIG__ = {
     return `${dbUrl}/${ROOT_NODE}/${clean}.json`;
   }
 
+  const FB_FORBIDDEN_KEY_RE = /[.#$\[\]\/]/;
+  const FB_ENC_PREFIX = '__fbk__';
+
+  function encodeFbKey(k) {
+    const s = String(k);
+    if (!FB_FORBIDDEN_KEY_RE.test(s) && !s.startsWith(FB_ENC_PREFIX)) return s;
+    return FB_ENC_PREFIX + s
+      .replace(/%/g, '%25')
+      .replace(/\./g, '%2E')
+      .replace(/#/g, '%23')
+      .replace(/\$/g, '%24')
+      .replace(/\[/g, '%5B')
+      .replace(/\]/g, '%5D')
+      .replace(/\//g, '%2F');
+  }
+
+  function decodeFbKey(k) {
+    const s = String(k);
+    if (!s.startsWith(FB_ENC_PREFIX)) return s;
+    try {
+      return decodeURIComponent(s.slice(FB_ENC_PREFIX.length));
+    } catch (e) {
+      return s.slice(FB_ENC_PREFIX.length);
+    }
+  }
+
+  function encodeFirebaseKeys(val) {
+    if (val === null || val === undefined || typeof val !== 'object') return val;
+    if (Array.isArray(val)) return val.map(encodeFirebaseKeys);
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v === undefined) continue;
+      out[encodeFbKey(k)] = encodeFirebaseKeys(v);
+    }
+    return out;
+  }
+
+  function decodeFirebaseKeys(val) {
+    if (val === null || val === undefined || typeof val !== 'object') return val;
+    if (Array.isArray(val)) return val.map(decodeFirebaseKeys);
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[decodeFbKey(k)] = decodeFirebaseKeys(v);
+    }
+    return out;
+  }
+
   async function fbGet(subPath) {
     const resp = await origFetch(fbUrl(subPath), { method: 'GET', cache: 'no-store' });
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
       throw new Error(`Firebase 조회 실패 (HTTP ${resp.status}): ${txt || '권한 또는 URL을 확인해 주세요.'}`);
     }
-    return resp.json();
+    const raw = await resp.json();
+    return decodeFirebaseKeys(raw);
   }
 
   async function fbPut(subPath, data) {
+    const safeData = encodeFirebaseKeys(data);
     const resp = await origFetch(fbUrl(subPath), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
+      body: JSON.stringify(safeData)
     });
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
