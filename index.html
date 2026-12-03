@@ -19903,7 +19903,7 @@ module.exports = {
       };
 
       const headers = [
-        '협력사명', '협력사코드', '상품코드', '상품명', '플랜트', '플랜트명', '배치', '공급유형', '정상마감',
+        '협력사명', '협력사코드', '상품코드', '상품명', '플랜트', '플랜트명', '배치', '공급유형', '정상마감일', '정상마감시간',
         ...dateCols.map(c => c.label ? `${c.date.slice(0, 4)}-${c.label}` : c.date)
       ];
       const lines = [headers.map(csvEsc).join(',')];
@@ -19917,8 +19917,10 @@ module.exports = {
         const r = res.row || {};
         const supName = res.matchedSupplierName || '';
         const supCode = res.matchedSupplierCode || '';
-        const supplyType = r.supplyType || (r.isGanseon ? '간선' : '일배');
-        const cutoffStr = `${r.cutoffDay || ''} ${r.cutoffTime || ''}`.trim();
+        const supplyType = r.isJejuSpecial ? '제주특수일배' : (r.inventoryType || '일배');
+        const cutoffTimeFmt = E.cutoffManager && r.cutoffTime
+          ? E.cutoffManager.formatTimeDisplay(r.cutoffTime).slice(0, 5)
+          : (r.cutoffTime || '');
         const rowCells = [
           supName,
           excelText(supCode),
@@ -19928,7 +19930,8 @@ module.exports = {
           r.plantName || '',
           r.batch || r.batchCode || '',
           supplyType,
-          cutoffStr
+          r.cutoffDay || '',
+          cutoffTimeFmt
         ];
         for (const col of dateCols) {
           if (col.isSun) {
