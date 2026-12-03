@@ -9253,6 +9253,47 @@ module.exports = {
       return;
     }
 
+    // 3단계(협력사 매칭) -> 4단계(입고통제·선마감) 이동 시 미처리 매칭 실패/검토 경고 (품목 누락 방지)
+    if (prevTab === 'matching' && tabId === 'review' && !opts.skipStep3Check && project && ws) {
+      const mSum = getScopedMatchSummary(ws);
+      const failedCnt = mSum ? (mSum.failedCount || 0) : 0;
+      const reviewCnt = mSum ? (mSum.reviewCount || 0) : 0;
+      if (failedCnt + reviewCnt > 0) {
+        const scopeCfg = getActiveScopeConfig(project);
+        const scopeLabel = scopeCfg ? `[${scopeCfg.supplierName || scopeCfg.supplierCode}]` : '';
+        openConfirmModal(
+          '⚠ 3단계 미매칭 항목 누락 점검',
+          `${scopeLabel} 아직 처리되지 않은 항목이 있습니다:\n  • 검토 필요: ${reviewCnt}건\n  • 매칭 실패·충돌: ${failedCnt}건\n\n이대로 4단계로 이동하면 위 항목은 통제 대상에서 빠집니다.\n3단계에서 [지정] 또는 [제외] 처리 후 이동하는 것을 권장합니다.`,
+          '확인함 · 이대로 4단계 이동',
+          () => {
+            switchTab('review', { skipStep3Check: true });
+          }
+        );
+        return;
+      }
+    }
+
+    // 4단계(입고통제·선마감) -> 5단계(ERP 복사) 이동 시 통제 대상 0건 경고 (대량미출 방지)
+    if (prevTab === 'review' && tabId === 'export' && !opts.skipStep4Check && project && ws) {
+      const scopeCfg = getActiveScopeConfig(project);
+      const targets = getScopedTargets(ws);
+      if (scopeCfg && !scopeCfg.noControlNeeded && targets.length === 0) {
+        const isSpecEmpty = scopeCfg.scopeMode === 'SPECIFIC' && (!scopeCfg.specificProductCodes || scopeCfg.specificProductCodes.length === 0);
+        const msg = isSpecEmpty
+          ? `[${scopeCfg.supplierName || scopeCfg.supplierCode}]는 '일부 상품 통제'로 설정되어 있으나, 아직 선택된 상품 리스트가 0개입니다.\n4단계에서 상품 리스트를 적용하거나 [✨ 메모로 자동 걸러내기]를 실행해 주세요.`
+          : `[${scopeCfg.supplierName || scopeCfg.supplierCode}]의 산출된 통제·선마감 대상이 0건입니다.\n1단계 휴무일 설정 또는 4단계 통제 체크가 누락되지 않았는지 확인해 주세요.`;
+        openConfirmModal(
+          '⚠ 산출된 통제 대상이 0건입니다 (누락 확인)',
+          msg,
+          '확인함 · 그래도 5단계 이동',
+          () => {
+            switchTab('export', { skipStep4Check: true });
+          }
+        );
+        return;
+      }
+    }
+
     // 다른 화면으로 이동 시 미반영 입력 커밋 + 자동 임시저장
     if (prevTab !== tabId && project && ws) {
       flushCurrentTabBeforeLeave();
@@ -12285,11 +12326,13 @@ module.exports = {
     const rawSuccessRows = ((getScopedMatchSummary(ws) && getScopedMatchSummary(ws).results) || []).filter(r => r.status === 'SUCCESS');
     if (allMatchRows.length === 0) {
       if (rawSuccessRows.length > 0 && activeSup && activeSup.scopeMode === 'SPECIFIC') {
+        const isNotAppliedYet = !activeSup.specificProductCodes || activeSup.specificProductCodes.length === 0;
         return `
-          <div class="notice-box notice-warning" style="padding:12px 16px; margin-bottom:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <div class="notice-box ${isNotAppliedYet ? 'notice-info' : 'notice-warning'}" style="padding:12px 16px; margin-bottom:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
             <div>
-              <strong>일부 품목 발라내기 결과 일치하는 수발주 품목이 0건입니다.</strong>
-              붙여넣은 코드가 이 협력사 수발주에 존재하는지 확인하거나 전체 품목으로 전환해 주세요.
+              ${isNotAppliedYet
+                ? `<strong>🎯 일부 상품 통제 — 3단계에서 매칭된 ${rawSuccessRows.length}건 중에서 통제할 품목을 발라내 주세요.</strong>${activeSup.partialMemo ? ` (1단계 메모: <strong>${escapeHtml(activeSup.partialMemo)}</strong>)` : ''}`
+                : `<strong>일부 품목 발라내기 결과 일치하는 수발주 품목이 0건입니다.</strong> 붙여넣은 코드가 이 협력사 수발주에 존재하는지 확인하거나 전체 품목으로 전환해 주세요.`}
             </div>
             <button class="btn btn-secondary btn-sm" onclick="app.resetSupplierPartialList('${escapeHtml(activeSup.supplierCode)}')">전체 품목으로 전환</button>
           </div>
@@ -14717,10 +14760,27 @@ module.exports = {
     const supFullName = scopeCfg ? (scopeCfg.supplierName || scopeCfg.supplierCode) : '';
     const supShort = supFullName.length > 14 ? `${supFullName.slice(0, 14)}…` : supFullName;
     const isStep5 = STATE.activeTab === 'export';
-    const otherSuppliers = (project && Array.isArray(project.supplierConfigs))
-      ? project.supplierConfigs.filter(c => c.supplierCode && !c.noControlNeeded && c.supplierCode !== (scopeCfg && scopeCfg.supplierCode))
+    const activeSups = (project && Array.isArray(project.supplierConfigs))
+      ? project.supplierConfigs.filter(c => c.supplierCode && !c.noControlNeeded)
       : [];
-    const nextSup = otherSuppliers[0] || null;
+    const curSupIdx = activeSups.findIndex(c => c.supplierCode === (scopeCfg && scopeCfg.supplierCode));
+    let nextSup = null;
+    if (activeSups.length > 1) {
+      const wsCur = getWorkspace();
+      const copiedList = (wsCur && wsCur.copiedDates) || [];
+      const isSupCopiedDone = (c) => {
+        const comp = wsCur && wsCur.supplierComputed && wsCur.supplierComputed[c.supplierCode];
+        const tgs = (comp && Array.isArray(comp.controlTargets)) ? comp.controlTargets : [];
+        const dgs = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(tgs) : [];
+        return dgs.length > 0 && dgs.every(g => copiedList.includes(`${c.supplierCode}::${g.date}`));
+      };
+      // 현재 협력사 다음 순서부터 순회하며 아직 ERP 복사 미완료인 협력사를 우선 추천 (누락 방지)
+      const ordered = [];
+      for (let offset = 1; offset < activeSups.length; offset++) {
+        ordered.push(activeSups[(Math.max(0, curSupIdx) + offset) % activeSups.length]);
+      }
+      nextSup = ordered.find(c => !isSupCopiedDone(c)) || ordered[0] || null;
+    }
     const nextBtnText = (supShort && ['input', 'matching', 'review', 'export'].includes(nextTab))
       ? `[${supShort}] ${nextLabel} →`
       : `${nextLabel} →`;
@@ -20459,18 +20519,18 @@ module.exports = {
         return;
       }
 
-      // 카테고리 대표 키워드 확장 사전 (식자재 SCM 실무용)
+      // 카테고리 대표 키워드 확장 사전 (식자재 SCM 실무용 · 1글자 오탐 방지 적용)
       const categoryDict = {
-        '엽채': ['상추', '로메인', '치커리', '청경채', '깻잎', '시금치', '배추', '양배추', '알배기', '봄동', '케일', '루꼴라', '뉴그린', '적근대', '근대', '겨자채', '비타민', '쑥갓', '부추', '미나리', '유채', '아욱', '쌈채', '모듬쌈', '샐러드', '양상추', '적채', '방울양배추', '청로메인', '적로메인', '포기상추', '청상추', '적상추'],
+        '엽채': ['상추', '로메인', '치커리', '청경채', '깻잎', '시금치', '배추', '양배추', '알배기', '봄동', '케일', '루꼴라', '뉴그린', '적근대', '근대', '겨자채', '비타민', '쑥갓', '부추', '미나리', '유채', '아욱', '쌈채', '모듬쌈', '샐러드', '양상추', '적채', '방울양배추', '청로메인', '적로메인', '포기상추', '청상추', '적상추', '얼갈이', '열무', '갓'],
         '과채': ['토마토', '방울토마토', '오이', '호박', '애호박', '주키니', '단호박', '가지', '고추', '청양고추', '풋고추', '오이고추', '꽈리고추', '홍고추', '피망', '파프리카', '딸기', '수박', '참외', '멜론', '옥수수'],
-        '근채': ['무', '당근', '감자', '고구마', '연근', '우엉', '도라지', '더덕', '마', '비트', '순무', '무청', '래디쉬', '콜라비'],
-        '양채': ['양파', '대파', '쪽파', '실파', '마늘', '깐마늘', '다진마늘', '생강', '부추', '셀러리', '브로콜리', '콜리플라워', '아스파라거스', '파슬리', '바질', '로즈마리', '딜', '민트'],
+        '근채': ['세척무', '다발무', '총각무', '알타리', '무우', '백무', '청무', '당근', '감자', '고구마', '연근', '우엉', '도라지', '더덕', '장마', '산마', '둥근마', '비트', '순무', '무청', '래디쉬', '콜라비'],
+        '양채': ['양파', '대파', '쪽파', '실파', '마늘', '깐마늘', '다진마늘', '생강', '부추', '셀러리', '브로콜리', '콜리플라워', '아스파라거스', '파슬리', '바질', '로즈마리', '민트'],
         '버섯': ['느타리', '새송이', '팽이', '표고', '양송이', '만가닥', '목이', '백목이', '황금팽이', '노루궁뎅이', '능이', '송이', '버섯'],
         '나물': ['콩나물', '숙주', '고사리', '취나물', '도라지', '시래기', '곤드레', '냉이', '달래', '두릅', '참나물', '돌나물', '세발나물', '방풍나물', '유채나물', '새싹', '무순', '어린잎'],
-        '과일': ['사과', '배', '감귤', '귤', '오렌지', '레몬', '자몽', '바나나', '포도', '샤인머스켓', '복숭아', '자두', '키위', '망고', '파인애플', '블루베리', '체리', '감', '단감'],
-        '두부': ['두부', '순두부', '연두부', '부침두부', '찌개두부', '유부', '콩비지', '묵', '도토리묵', '청포묵'],
-        '축산': ['한우', '소고기', '우육', '돼지', '돈육', '삼겹', '목살', '앞다리', '뒷다리', '항정', '갈비', '닭', '계육', '닭가슴', '닭다리', '오리', '계란', '달걀', '란'],
-        '수산': ['고등어', '삼치', '갈치', '연어', '오징어', '낙지', '주꾸미', '문어', '새우', '꽃게', '바지락', '홍합', '전복', '굴', '멸치', '어묵', '맛살', '김', '미역', '다시마']
+        '과일': ['사과', '신고배', '원황배', '황금배', '나주배', '감귤', '귤', '오렌지', '레몬', '자몽', '바나나', '포도', '샤인머스켓', '복숭아', '자두', '키위', '망고', '파인애플', '블루베리', '체리', '단감', '홍시', '곶감', '대봉감'],
+        '두부': ['두부', '순두부', '연두부', '부침두부', '찌개두부', '유부', '콩비지', '도토리묵', '청포묵', '메밀묵'],
+        '축산': ['한우', '소고기', '우육', '돼지', '돈육', '삼겹', '목살', '앞다리', '뒷다리', '항정', '갈비', '계육', '닭가슴', '닭다리', '닭봉', '닭윙', '생닭', '오리', '계란', '달걀', '유정란', '특란', '대란', '왕란', '메추리알'],
+        '수산': ['고등어', '삼치', '갈치', '연어', '오징어', '낙지', '주꾸미', '문어', '새우', '꽃게', '바지락', '홍합', '전복', '생굴', '봉지굴', '석화', '멸치', '어묵', '맛살', '구운김', '김밥김', '파래김', '재래김', '돌김', '미역', '다시마']
       };
 
       const rawTokens = memo.split(/[,/\s·|+]+/).map(t => t.trim()).filter(Boolean);
