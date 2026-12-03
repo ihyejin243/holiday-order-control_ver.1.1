@@ -9075,6 +9075,8 @@ module.exports = {
       demoProject.assignedMd
     );
     addAuditLog(ws, '샘플 체험 시작', '20종 필수 시나리오(MECE 통합·간선 D-2·제주특수·충돌·대사오류) 로드 완료');
+    STATE.activeSupplierScope = '';
+    syncUiCursors();
     saveStateToStorage();
 
     STATE.activeTab = 'home';
@@ -9397,14 +9399,6 @@ module.exports = {
                 </div>
                 <button type="submit" class="btn btn-primary btn-lg" style="width:100%; height:46px;">로그인</button>
               </form>
-
-              <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--border-subtle);">
-                <div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:8px;">빠른 로그인</div>
-                <div style="display:flex; gap:8px;">
-                  <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="app.fillLoginPreset('admin', 'admin1234')">관리자 (admin)</button>
-                  <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="app.fillLoginPreset('md1', '1234')">샘플 MD (md1)</button>
-                </div>
-              </div>
             ` : `
               <form onsubmit="event.preventDefault(); app.submitRegister();">
                 <div class="form-group">
@@ -9830,13 +9824,13 @@ module.exports = {
         .sort(([a], [b]) => a.localeCompare(b));
       const s1Done = Boolean(s.noControlNeeded || directEntries.length > 0 || (s.holidayDates || []).length > 0);
       const comp = ws.supplierComputed && ws.supplierComputed[code];
-      const inpRows = comp
-        ? ((comp.parsedA && comp.parsedA.rows ? comp.parsedA.rows.length : 0) +
-           (comp.parsedB && comp.parsedB.rows ? comp.parsedB.rows.length : 0) +
-           (comp.parsedC && comp.parsedC.rows ? comp.parsedC.rows.length : 0))
-        : 0;
+      const hasOwnComp = Boolean(comp && ((comp.parsedA && comp.parsedA.rows && comp.parsedA.rows.length) || (comp.parsedB && comp.parsedB.rows && comp.parsedB.rows.length) || (comp.parsedC && comp.parsedC.rows && comp.parsedC.rows.length)));
+      const srcA = hasOwnComp ? comp.parsedA : ws.parsedA;
+      const srcB = hasOwnComp ? comp.parsedB : ws.parsedB;
+      const srcC = hasOwnComp ? comp.parsedC : ws.parsedC;
+      const inpRows = (srcA && srcA.rows ? srcA.rows.length : 0) + (srcB && srcB.rows ? srcB.rows.length : 0) + (srcC && srcC.rows ? srcC.rows.length : 0);
       const s2Done = Boolean(s.noControlNeeded || inpRows > 0);
-      const mSum = comp && comp.matchSummary;
+      const mSum = (hasOwnComp && comp.matchSummary) ? comp.matchSummary : ws.matchSummary;
       const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
       const s3Done = Boolean(s.noControlNeeded || (s2Done && mSum && matchIssues === 0));
       const supTargets = (ws.calculatedTargets || []).filter(t => t.supplierCode === code);
@@ -9987,13 +9981,13 @@ module.exports = {
         .filter(([dt, r]) => r && r.mode && r.mode !== 'EXCLUDE' && !(E.controlEngine.isSunday && E.controlEngine.isSunday(dt)) && isDateWithinControlPeriod(project, dt));
       const s1 = Boolean(s.noControlNeeded || directEntries.length > 0 || (s.holidayDates || []).length > 0);
       const comp = ws.supplierComputed && ws.supplierComputed[code];
-      const inpRows = comp
-        ? ((comp.parsedA && comp.parsedA.rows ? comp.parsedA.rows.length : 0) +
-           (comp.parsedB && comp.parsedB.rows ? comp.parsedB.rows.length : 0) +
-           (comp.parsedC && comp.parsedC.rows ? comp.parsedC.rows.length : 0))
-        : 0;
+      const hasOwnComp = Boolean(comp && ((comp.parsedA && comp.parsedA.rows && comp.parsedA.rows.length) || (comp.parsedB && comp.parsedB.rows && comp.parsedB.rows.length) || (comp.parsedC && comp.parsedC.rows && comp.parsedC.rows.length)));
+      const srcA = hasOwnComp ? comp.parsedA : ws.parsedA;
+      const srcB = hasOwnComp ? comp.parsedB : ws.parsedB;
+      const srcC = hasOwnComp ? comp.parsedC : ws.parsedC;
+      const inpRows = (srcA && srcA.rows ? srcA.rows.length : 0) + (srcB && srcB.rows ? srcB.rows.length : 0) + (srcC && srcC.rows ? srcC.rows.length : 0);
       const s2 = Boolean(s.noControlNeeded || inpRows > 0);
-      const mSum = comp && comp.matchSummary;
+      const mSum = (hasOwnComp && comp.matchSummary) ? comp.matchSummary : ws.matchSummary;
       const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
       const s3 = Boolean(s.noControlNeeded || (s2 && mSum && matchIssues === 0));
       const supTargets = (ws.calculatedTargets || []).filter(t => t.supplierCode === code);
@@ -10627,21 +10621,42 @@ module.exports = {
       let codeRaw = '';
       let nameRaw = '';
       if (line.includes('\t')) {
-        const parts = line.split('\t');
-        codeRaw = (parts[0] || '').trim();
-        nameRaw = parts.slice(1).join(' ').trim();
+        const parts = line.split('\t').map(s => s.trim()).filter(Boolean);
+        if (parts.length >= 2 && !/\d/.test(parts[0]) && /\d{3,}/.test(parts[parts.length - 1])) {
+          // [협력사명  협력사코드] 순서로 반대로 붙여넣은 경우 자동 보정
+          codeRaw = parts[parts.length - 1];
+          nameRaw = parts.slice(0, -1).join(' ').trim();
+        } else {
+          codeRaw = (parts[0] || '').trim();
+          nameRaw = parts.slice(1).join(' ').trim();
+        }
       } else if (/^\s*[A-Za-z0-9_-]+\s*,/.test(line)) {
         const idx = line.indexOf(',');
         codeRaw = line.slice(0, idx).trim();
         nameRaw = line.slice(idx + 1).trim();
+      } else if (/,\s*[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*\s*$/.test(line)) {
+        // [협력사명, 협력사코드] 순서 자동 보정
+        const idx = line.lastIndexOf(',');
+        nameRaw = line.slice(0, idx).trim();
+        codeRaw = line.slice(idx + 1).trim();
       } else {
         const m = line.match(/^([A-Za-z0-9_-]+)(?:\s+(.*))?$/);
-        if (!m) continue;
-        codeRaw = (m[1] || '').trim();
-        nameRaw = (m[2] || '').trim();
+        if (m && /\d/.test(m[1])) {
+          codeRaw = (m[1] || '').trim();
+          nameRaw = (m[2] || '').trim();
+        } else {
+          // [협력사명 협력사코드] 띄어쓰기 반대 순서 자동 보정
+          const rev = line.match(/^(.+?)\s+([0-9][0-9-]{2,})$/);
+          if (!rev) continue;
+          nameRaw = (rev[1] || '').trim();
+          codeRaw = (rev[2] || '').trim();
+        }
       }
 
       codeRaw = codeRaw.replace(/^["']|["']$/g, '').trim();
+      if (/^\d{3}-\d{2}-\d{5}$/.test(codeRaw)) {
+        codeRaw = codeRaw.replace(/-/g, '');
+      }
       nameRaw = nameRaw.replace(/^["']|["']$/g, '').trim();
 
       if (!codeRaw || headerSkip.has(codeRaw.toLowerCase())) continue;
@@ -12519,6 +12534,7 @@ module.exports = {
               </button>
             ` : ''}
             <button class="btn btn-secondary btn-sm" onclick="app.clearAllMatrixOverrides()">수동지정 초기화</button>
+            <button type="button" class="btn btn-soft btn-sm" data-readonly-safe="true" onclick="app.downloadMatrixExcel()" title="현재 달력 매트릭스 표를 엑셀(CSV) 파일로 다운로드합니다">📥 엑셀 다운로드</button>
           </div>
         </div>
 
@@ -14835,20 +14851,19 @@ module.exports = {
       : `${nextLabel} →`;
 
     return `
-      <div class="step-footer-bar">
-        <button class="btn btn-secondary" onclick="app.switchTab('${prevTab}')">← ${escapeHtml(prevLabel)}</button>
-        <div class="step-footer-hint" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center;">
-          ${supFullName ? `<span id="step-footer-active-supplier" class="badge badge-info" style="font-size:12px; padding:4px 10px;">📌 선택 협력사: ${escapeHtml(supFullName)}</span>` : ''}
-          <span>${escapeHtml(hint)}</span>
+      <div class="step-footer-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:nowrap;">
+        <button class="btn btn-secondary" style="white-space:nowrap; flex-shrink:0;" onclick="app.switchTab('${prevTab}')">← ${escapeHtml(prevLabel)}</button>
+        <div class="step-footer-hint" style="display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden;">
+          ${supFullName ? `<span id="step-footer-active-supplier" class="badge badge-info" style="font-size:12px; padding:4px 10px; white-space:nowrap; flex-shrink:0;">📌 ${escapeHtml(supShort)}</span>` : ''}
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px;">${escapeHtml(hint)}</span>
         </div>
-        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button class="btn btn-soft" onclick="app.saveDraftNow()">임시저장</button>
+        <div style="display:flex; gap:8px; align-items:center; flex-shrink:0; white-space:nowrap;">
           ${isStep5 && nextSup ? `
-            <button class="btn btn-soft" onclick="app.enterSupplierWorkspace('${escapeHtml(nextSup.supplierCode)}')" title="다음 협력사의 엑셀 입력 화면으로 바로 이동">
-              다음 협력사 (${escapeHtml((nextSup.supplierName || nextSup.supplierCode).slice(0, 10))}) →
+            <button class="btn btn-soft" style="white-space:nowrap;" onclick="app.enterSupplierWorkspace('${escapeHtml(nextSup.supplierCode)}')" title="다음 미완료 협력사: ${escapeHtml(nextSup.supplierName || nextSup.supplierCode)}">
+              다음 협력사 →
             </button>
           ` : ''}
-          <button class="btn btn-primary" id="step-footer-next-btn" data-base-label="${escapeHtml(nextLabel)}" data-next-tab="${escapeHtml(nextTab)}" onclick="app.switchTab('${nextTab}')">${escapeHtml(nextBtnText)}</button>
+          <button class="btn btn-primary" style="white-space:nowrap;" id="step-footer-next-btn" data-base-label="${escapeHtml(nextLabel)}" data-next-tab="${escapeHtml(nextTab)}" onclick="app.switchTab('${nextTab}')">${escapeHtml(nextBtnText)}</button>
         </div>
       </div>
     `;
@@ -15373,24 +15388,26 @@ module.exports = {
               <span class="modal-title">+ 협력사 1곳 추가</span>
               <button class="btn btn-secondary btn-sm" onclick="app.closeModal()">✕</button>
             </div>
-            <div class="modal-body">
-              <div class="form-group">
-                <label class="form-label">협력사코드 <span style="color:var(--danger);">*</span></label>
-                <input type="text" id="inp-single-sup-code" class="form-input" placeholder="예: 2968101216" autofocus>
+            <form onsubmit="event.preventDefault(); app.submitSingleSupplierAdd();">
+              <div class="modal-body">
+                <div class="form-group">
+                  <label class="form-label">협력사코드 <span style="color:var(--danger);">*</span></label>
+                  <input type="text" id="inp-single-sup-code" class="form-input" placeholder="예: 2968101216" autofocus>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">협력사명 <span style="color:var(--danger);">*</span></label>
+                  <input type="text" id="inp-single-sup-name" class="form-input" placeholder="예: 농업회사법인 하늘농원">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label class="form-label">통제 사유</label>
+                  <input type="text" id="inp-single-sup-reason" class="form-input" value="${escapeHtml(defaultReason)}" placeholder="예: 협력사 전체 휴무">
+                </div>
               </div>
-              <div class="form-group">
-                <label class="form-label">협력사명 <span style="color:var(--danger);">*</span></label>
-                <input type="text" id="inp-single-sup-name" class="form-input" placeholder="예: 농업회사법인 하늘농원">
+              <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="app.closeModal()">취소</button>
+                <button type="submit" class="btn btn-primary">추가하고 바로 설정 →</button>
               </div>
-              <div class="form-group" style="margin-bottom:0;">
-                <label class="form-label">통제 사유</label>
-                <input type="text" id="inp-single-sup-reason" class="form-input" value="${escapeHtml(defaultReason)}" placeholder="예: 협력사 전체 휴무">
-              </div>
-            </div>
-            <div class="modal-footer">
-              <button class="btn btn-secondary" onclick="app.closeModal()">취소</button>
-              <button class="btn btn-primary" onclick="app.submitSingleSupplierAdd()">추가하고 바로 설정 →</button>
-            </div>
+            </form>
           </div>
         </div>
       `;
@@ -16313,7 +16330,7 @@ module.exports = {
     const onclickAttr = (el.getAttribute && el.getAttribute('onclick')) || '';
     const onchangeAttr = (el.getAttribute && el.getAttribute('onchange')) || '';
     const oninputAttr = (el.getAttribute && el.getAttribute('oninput')) || '';
-    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|selectSidebarSupplier|toggleChecklistSidebar|jumpMatchingFilter|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
+    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|selectSidebarSupplier|toggleChecklistSidebar|jumpMatchingFilter|downloadMatrixExcel|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
     if (onclickAttr && safeFnRe.test(onclickAttr.trim())) return true;
     if (onchangeAttr && safeFnRe.test(onchangeAttr.trim())) return true;
     if (oninputAttr && safeFnRe.test(oninputAttr.trim())) return true;
@@ -19861,6 +19878,93 @@ module.exports = {
       STATE.selectedMatchKeys.clear();
       renderApp();
     },
+    downloadMatrixExcel() {
+      const project = getActiveProject();
+      const ws = getWorkspace();
+      if (!project || !ws) return;
+      const allMatchRows = getMatrixEligibleRows(ws);
+      const filteredRows = getFilteredMatrixRows(allMatchRows);
+      if (filteredRows.length === 0) {
+        showToast('다운로드할 매트릭스 데이터가 없습니다.', 'warning');
+        return;
+      }
+      const periodDates = getControlPeriodDateList(project);
+      const isPeriodLocked = periodDates.length > 0;
+      const startDate = isPeriodLocked ? periodDates[0] : getEffectiveMatrixStartDate(project, ws);
+      const effMatrixDays = isPeriodLocked ? periodDates.length : getEffectiveMatrixDays(project);
+      const dateCols = getMatrixDateColumns(startDate, effMatrixDays);
+
+      const targetMap = new Map();
+      for (const t of ws.calculatedTargets || []) {
+        targetMap.set(`${t.productCode}#${t.plant}#${t.batchCode}#${t.deliveryControlDate}`, t);
+      }
+
+      const csvEsc = (v) => {
+        const s = String(v === null || v === undefined ? '' : v);
+        if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+        return s;
+      };
+
+      const headers = [
+        '협력사명', '협력사코드', '상품코드', '상품명', '플랜트', '플랜트명', '배치', '공급유형', '정상마감',
+        ...dateCols.map(c => `${c.date}(${c.dayLabel || ''})`)
+      ];
+      const lines = [headers.map(csvEsc).join(',')];
+
+      for (const res of filteredRows) {
+        const r = res.row || {};
+        const supName = res.matchedSupplierName || '';
+        const supCode = res.matchedSupplierCode || '';
+        const supplyType = r.supplyType || (r.isGanseon ? '간선' : '일배');
+        const cutoffStr = `${r.cutoffDay || ''} ${r.cutoffTime || ''}`.trim();
+        const rowCells = [
+          supName,
+          supCode,
+          r.productCode || '',
+          r.productName || '',
+          r.plant || '',
+          r.plantName || '',
+          r.batch || '',
+          supplyType,
+          cutoffStr
+        ];
+        for (const col of dateCols) {
+          if (col.isSunday) {
+            rowCells.push('입고없음');
+            continue;
+          }
+          const tgt = targetMap.get(`${r.productCode}#${r.plant}#${r.batch}#${col.date}`);
+          if (!tgt || tgt.status === '제외') {
+            rowCells.push('');
+          } else if (Number(tgt.controlType) === 1) {
+            rowCells.push('입고통제');
+          } else if (Number(tgt.controlType) === 2) {
+            const pDate = tgt.preCutoffDate ? tgt.preCutoffDate.slice(5) : '';
+            const pTime = tgt.preCutoffTime || '';
+            rowCells.push(`선마감(${pDate} ${pTime})`.trim());
+          } else {
+            rowCells.push('');
+          }
+        }
+        lines.push(rowCells.map(csvEsc).join(','));
+      }
+
+      const scopeCfg = getActiveScopeConfig(project);
+      const safeName = String((scopeCfg && (scopeCfg.supplierName || scopeCfg.supplierCode)) || project.name || '매트릭스')
+        .replace(/[\\/:*?"<>|]/g, '_');
+      const endDate = dateCols.length > 0 ? dateCols[dateCols.length - 1].date : '';
+      const fileName = `입고통제_매트릭스_${safeName}_${startDate}${endDate ? `_${endDate}` : ''}.csv`;
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`📥 달력 매트릭스 ${filteredRows.length.toLocaleString()}행이 엑셀(CSV) 파일로 다운로드되었습니다.`);
+    },
     jumpMatchingFilter(filterKey) {
       this.setMatchingFilter(filterKey);
       setTimeout(() => {
@@ -20769,29 +20873,164 @@ module.exports = {
         return;
       }
 
-      // 카테고리 대표 키워드 확장 사전 (식자재 SCM 실무용 · 1글자 오탐 방지 적용)
-      const categoryDict = {
-        '엽채': ['상추', '로메인', '치커리', '청경채', '깻잎', '시금치', '배추', '양배추', '알배기', '봄동', '케일', '루꼴라', '뉴그린', '적근대', '근대', '겨자채', '비타민', '쑥갓', '부추', '미나리', '유채', '아욱', '쌈채', '모듬쌈', '샐러드', '양상추', '적채', '방울양배추', '청로메인', '적로메인', '포기상추', '청상추', '적상추', '얼갈이', '열무', '갓'],
-        '과채': ['토마토', '방울토마토', '오이', '호박', '애호박', '주키니', '단호박', '가지', '고추', '청양고추', '풋고추', '오이고추', '꽈리고추', '홍고추', '피망', '파프리카', '딸기', '수박', '참외', '멜론', '옥수수'],
-        '근채': ['세척무', '다발무', '총각무', '알타리', '무우', '백무', '청무', '당근', '감자', '고구마', '연근', '우엉', '도라지', '더덕', '장마', '산마', '둥근마', '비트', '순무', '무청', '래디쉬', '콜라비'],
-        '양채': ['양파', '대파', '쪽파', '실파', '마늘', '깐마늘', '다진마늘', '생강', '부추', '셀러리', '브로콜리', '콜리플라워', '아스파라거스', '파슬리', '바질', '로즈마리', '민트'],
-        '버섯': ['느타리', '새송이', '팽이', '표고', '양송이', '만가닥', '목이', '백목이', '황금팽이', '노루궁뎅이', '능이', '송이', '버섯'],
-        '나물': ['콩나물', '숙주', '고사리', '취나물', '도라지', '시래기', '곤드레', '냉이', '달래', '두릅', '참나물', '돌나물', '세발나물', '방풍나물', '유채나물', '새싹', '무순', '어린잎'],
-        '과일': ['사과', '신고배', '원황배', '황금배', '나주배', '감귤', '귤', '오렌지', '레몬', '자몽', '바나나', '포도', '샤인머스켓', '복숭아', '자두', '키위', '망고', '파인애플', '블루베리', '체리', '단감', '홍시', '곶감', '대봉감'],
-        '두부': ['두부', '순두부', '연두부', '부침두부', '찌개두부', '유부', '콩비지', '도토리묵', '청포묵', '메밀묵'],
-        '축산': ['한우', '소고기', '우육', '돼지', '돈육', '삼겹', '목살', '앞다리', '뒷다리', '항정', '갈비', '계육', '닭가슴', '닭다리', '닭봉', '닭윙', '생닭', '오리', '계란', '달걀', '유정란', '특란', '대란', '왕란', '메추리알'],
+      // 농축산 SG(SG1089~SG1149) 전체 기반 카테고리 키워드 확장 사전 (1글자 오탐 방지 적용)
+      const baseDict = {
+        '쌀': ['백미', '쌀', '경기미', '이천쌀', '철원쌀', '신동진', '삼광', '오대미', '고시히카리', '추청', '일품쌀', '혼합미', '씻어나온쌀', '무세미'],
+        '현미': ['현미', '발아현미', '찰현미', '현미찹쌀'],
+        '잡곡': ['잡곡', '흑미', '찰흑미', '보리', '찰보리', '압맥', '할맥', '귀리', '오트밀', '기장', '조', '차조', '수수', '찰수수', '팥', '적두', '녹두', '서리태', '검정콩', '백태', '메주콩', '완두콩', '강낭콩', '병아리콩', '렌틸콩', '퀴노아', '율무', '혼합곡', '오곡', '십곡'],
+        '찹쌀': ['찹쌀', '백찹쌀', '현미찹쌀'],
+        '김치': ['김치', '배추김치', '포기김치', '맛김치', '썰은김치', '막김치', '묵은지', '백김치', '겉절이', '총각김치', '알타리김치', '깍두기', '열무김치', '파김치', '갓김치', '오이소박이', '동치미', '나박김치', '석박지', '보쌈김치', '물김치'],
+        '고춧가루': ['고춧가루', '고추가루', '청양고춧가루', '김치용고춧가루', '조미용고춧가루', '실고추'],
+        '국산과일': ['사과', '부사', '홍로', '신고배', '원황배', '황금배', '나주배', '감귤', '노지감귤', '하우스감귤', '한라봉', '천혜향', '레드향', '황금향', '딸기', '수박', '참외', '멜론', '포도', '캠벨', '거봉', '샤인머스켓', '복숭아', '백도', '황도', '천도', '자두', '단감', '홍시', '대봉감', '곶감', '매실', '살구', '무화과', '키위', '골드키위', '그린키위', '토마토', '방울토마토', '대추방울'],
+        '수입과일': ['바나나', '오렌지', '네이블', '레몬', '라임', '자몽', '파인애플', '망고', '애플망고', '아보카도', '수입포도', '청포도', '적포도', '블랙사파이어', '체리', '블루베리', '석류', '용과', '망고스틴', '패션후르츠', '코코넛', '제스프리', '키위'],
+        '엽채': ['상추', '청상추', '적상추', '포기상추', '꽃상추', '로메인', '청로메인', '적로메인', '치커리', '청경채', '깻잎', '시금치', '배추', '양배추', '알배기', '봄동', '얼갈이', '열무', '케일', '루꼴라', '뉴그린', '적근대', '근대', '겨자채', '비타민', '쑥갓', '부추', '미나리', '유채', '아욱', '쌈채', '모듬쌈', '샐러드', '양상추', '적채', '방울양배추', '엔다이브', '라디치오', '프릴아이스', '카이피라', '버터헤드'],
+        '신선해조류': ['미역', '생미역', '물미역', '염장미역', '다시마', '생다시마', '염장다시마', '꼬시래기', '톳', '매생이', '파래', '생파래', '모자반', '우뭇가사리', '세모가사리', '해초', '해조', '곰피', '쇠미역'],
+        '과채': ['토마토', '방울토마토', '대추방울', '오이', '백오이', '취청오이', '다다기오이', '호박', '애호박', '주키니', '단호박', '늙은호박', '가지', '고추', '청양고추', '풋고추', '오이고추', '아삭이고추', '꽈리고추', '홍고추', '피망', '파프리카', '딸기', '수박', '참외', '멜론', '옥수수', '초당옥수수', '찰옥수수'],
+        '양파': ['양파', '깐양파', '피양파', '적양파', '자색양파', '햇양파', '슬라이스양파'],
+        '파': ['대파', '깐대파', '절단대파', '쪽파', '깐쪽파', '실파', '파채', '다진파'],
+        '마늘생강': ['마늘', '깐마늘', '다진마늘', '통마늘', '피마늘', '편마늘', '의성마늘', '남해마늘', '생강', '깐생강', '다진생강', '편생강', '햇생강'],
+        '건과일견과': ['아몬드', '슬라이스아몬드', '호두', '땅콩', '볶음땅콩', '잣', '캐슈넛', '피스타치오', '마카다미아', '피칸', '헤이즐넛', '브라질너트', '해바라기씨', '호박씨', '건포도', '크랜베리', '건크랜베리', '건자두', '푸룬', '건망고', '건무화과', '건살구', '건대추', '바나나칩', '믹스넛', '견과', '건과일'],
+        '양채': ['브로콜리', '콜리플라워', '셀러리', '아스파라거스', '파프리카', '피망', '양상추', '적채', '방울양배추', '비트', '래디쉬', '콜라비', '펜넬', '리크', '샬롯', '주키니', '양파', '양배추', '치커리', '로메인', '루꼴라'],
+        '버섯': ['버섯', '느타리', '새송이', '팽이', '표고', '양송이', '만가닥', '백만가닥', '목이', '백목이', '황금팽이', '노루궁뎅이', '능이', '송이', '화고', '건표고'],
+        '배추': ['배추', '통배추', '알배기', '알배추', '절임배추', '얼갈이', '봄동', '우거지'],
+        '양배추': ['양배추', '적양배추', '적채', '채썬양배추', '방울양배추', '꼬꼬마양배추'],
+        '무': ['세척무', '다발무', '총각무', '알타리', '무우', '백무', '청무', '제주무', '무청', '단무지무', '비트', '순무', '콜라비', '래디쉬'],
+        '당근': ['당근', '세척당근', '흙당근', '제주당근', '수입당근', '미니당근', '채썬당근'],
+        '나물': ['고사리', '취나물', '곤드레', '시래기', '도라지', '고구마줄기', '토란대', '호박고지', '가지나물', '무말랭이', '건나물', '데친나물', '삶은고사리', '삶은시래기', '삶은우거지', '냉이', '달래', '두릅', '참나물', '돌나물', '세발나물', '방풍나물', '유채나물', '다래순', '아주까리', '피마자', '머위대'],
+        '특용농산': ['인삼', '수삼', '홍삼', '미삼', '더덕', '도라지', '깐도라지', '장마', '산마', '둥근마', '연근', '우엉', '참깨', '들깨', '검은깨', '흑임자', '들깨가루', '생강', '대추', '건대추', '깐밤', '생밤', '은행', '구기자', '오미자', '황기', '당귀', '천궁', '계피', '감초', '유자', '모과', '오디', '복분자', '아로니아', '도라지채', '우엉채'],
+        '새싹허브': ['새싹', '무순', '어린잎', '베이비채소', '알팔파', '브로콜리싹', '적무순', '바질', '로즈마리', '타임', '민트', '애플민트', '페퍼민트', '파슬리', '이탈리안파슬리', '고수', '실란트로', '오레가노', '세이지', '처빌', '차이브', '레몬그라스', '허브'],
+        '두채': ['콩나물', '숙주', '숙주나물', '찜용콩나물', '국용콩나물', '머리없는콩나물', '두채'],
+        '감자고구마': ['감자', '수미감자', '알감자', '깐감자', '세척감자', '고구마', '꿀고구마', '밤고구마', '호박고구마', '자색고구마', '세척고구마'],
+        '근채': ['세척무', '다발무', '총각무', '알타리', '당근', '감자', '고구마', '연근', '우엉', '도라지', '더덕', '장마', '산마', '둥근마', '비트', '순무', '콜라비', '래디쉬', '토란', '생강'],
+        '냉동채소': ['냉동채소', '냉동야채', '냉동브로콜리', '냉동옥수수', '냉동대파', '냉동마늘', '냉동고추', '냉동시금치', '냉동그린빈', '냉동완두콩', '냉동아스파라거스', '냉동감자', '냉동고구마', '믹스베지터블', '에다마메'],
+        '냉동과일': ['냉동과일', '냉동망고', '냉동딸기', '냉동블루베리', '냉동아보카도', '냉동라즈베리', '냉동체리', '냉동파인애플', '냉동복숭아', '트리플베리', '냉동바나나', '냉동크랜베리'],
+        '친환경': ['친환경', '무농약', '유기농', '저탄소'],
+        '전처리': ['전처리', '세척', '절단', '슬라이스', '다진', '채썬', '박피', '깐양파', '깐마늘', '깐대파', '깐감자', '깐도라지', '깐쪽파', '깐생강', '깍뚝'],
+        'GAP': ['gap', '우수농산물'],
+        '선물세트': ['선물세트', '선물', '세트', '추석세트', '설세트'],
+        '제주농산': ['제주', '감귤', '한라봉', '천혜향', '레드향', '황금향', '제주무', '제주당근', '제주양배추', '제주브로콜리', '제주감자'],
+        '돈육': ['돼지', '돈육', '한돈', '삼겹', '오겹', '목살', '목심', '앞다리', '전지', '뒷다리', '후지', '항정', '가브리', '갈매기', '등심', '안심', '갈비', '등갈비', '쪽갈비', '다짐육', '민찌', '대패', '제육', '불고기용'],
+        '돈육부산물': ['족발', '미니족', '돼지머리', '머리고기', '순대', '곱창', '대창', '막창', '오소리감투', '돼지껍데기', '돈피', '사골', '돈사골', '등뼈', '감자탕뼈', '잡뼈', '돼지간', '돼지허파', '염통', '부산물'],
+        '우육': ['한우', '육우', '소고기', '우육', '불고기', '양지', '사태', '우둔', '설도', '앞다리', '부채살', '채끝', '등심', '꽃등심', '안심', '갈비', '꽃갈비', 'LA갈비', '차돌박이', '우삼겹', '업진살', '토시살', '안창살', '살치살', '홍두깨', '국거리', '장조림', '다짐육'],
+        '우육부산물': ['사골', '우사골', '도가니', '스지', '소꼬리', '우족', '잡뼈', '소머리', '우설', '소곱창', '대창', '막창', '소양', '천엽', '선지', '내장', '부산물'],
+        '계육': ['닭', '계육', '생닭', '백숙', '삼계', '닭가슴', '닭다리', '닭정육', '닭안심', '닭봉', '닭윙', '닭날개', '닭볶음탕', '절단육', '통닭', '순살닭', '염지닭', '훈제닭'],
+        '계육부산물': ['닭발', '무뼈닭발', '근위', '닭똥집', '모래집', '닭목살', '닭껍질', '닭뼈', '닭육수뼈', '계육부산물'],
+        '양고기': ['양고기', '양갈비', '양등심', '양꼬치', '양어깨', '램', '양삼겹'],
+        '오리': ['오리', '훈제오리', '오리로스', '오리주물럭', '생오리', '오리정육', '오리슬라이스', '오리뼈', '유황오리'],
+        '난류': ['계란', '달걀', '유정란', '무항생제란', '특란', '대란', '왕란', '중란', '초란', '동물복지란', '메추리알'],
+        '가공란': ['구운란', '구운계란', '훈제란', '반숙란', '삶은계란', '깐계란', '깐메추리알', '지단', '계란말이', '가공란'],
+        '액란': ['액란', '전란액', '난백액', '난황액', '계란액', '살균액란'],
         '수산': ['고등어', '삼치', '갈치', '연어', '오징어', '낙지', '주꾸미', '문어', '새우', '꽃게', '바지락', '홍합', '전복', '생굴', '봉지굴', '석화', '멸치', '어묵', '맛살', '구운김', '김밥김', '파래김', '재래김', '돌김', '미역', '다시마']
+      };
+
+      const mergeCats = (...keys) => keys.flatMap(k => baseDict[k] || []);
+
+      // SG 코드(SG1089~SG1149) 및 한글 분류명 매핑
+      const categoryDict = {
+        ...baseDict,
+        '과일': mergeCats('국산과일', '수입과일'),
+        '채소': mergeCats('엽채', '과채', '근채', '양채', '버섯', '나물', '두채', '배추', '양배추', '양파', '파', '마늘생강', '새싹허브'),
+        '농산': mergeCats('쌀', '현미', '잡곡', '찹쌀', '국산과일', '수입과일', '엽채', '과채', '근채', '양채', '버섯', '나물', '두채', '특용농산', '새싹허브'),
+        '축산': mergeCats('돈육', '돈육부산물', '우육', '우육부산물', '계육', '계육부산물', '양고기', '오리', '난류', '가공란', '액란'),
+        '수입신선채소': mergeCats('양채', '과채', '양파', '당근', '마늘생강', '버섯'),
+        '키즈채소': mergeCats('엽채', '과채', '근채', '버섯', '새싹허브'),
+        '주점채소': mergeCats('양배추', '양파', '파', '과채', '버섯', '두채'),
+        '주점과일': mergeCats('국산과일', '수입과일'),
+        '계절농산물': mergeCats('국산과일', '엽채', '과채', '나물', '특용농산'),
+        '마늘': baseDict['마늘생강'],
+        '생강': baseDict['마늘생강'],
+        '건과일': baseDict['건과일견과'],
+        '견과': baseDict['건과일견과'],
+        '새싹': baseDict['새싹허브'],
+        '허브': baseDict['새싹허브'],
+        '감자': baseDict['감자고구마'],
+        '고구마': baseDict['감자고구마'],
+        '근채나물': mergeCats('근채', '나물'),
+        '건나물': baseDict['나물'],
+        '데친나물': baseDict['나물'],
+        '단순가공란': baseDict['가공란'],
+        // SG 코드 직접 입력 지원 (SG1089 ~ SG1149)
+        'sg1089': mergeCats('쌀', '현미', '잡곡', '찹쌀', '국산과일', '수입과일', '엽채', '과채', '근채', '양채', '버섯', '나물', '두채', '특용농산'),
+        'sg1090': baseDict['쌀'],
+        'sg1091': baseDict['현미'],
+        'sg1092': baseDict['잡곡'],
+        'sg1093': baseDict['찹쌀'],
+        'sg1094': baseDict['김치'],
+        'sg1095': baseDict['김치'],
+        'sg1096': baseDict['김치'],
+        'sg1097': baseDict['고춧가루'],
+        'sg1098': baseDict['고춧가루'],
+        'sg1099': baseDict['국산과일'],
+        'sg1100': baseDict['수입과일'],
+        'sg1101': baseDict['엽채'],
+        'sg1102': baseDict['신선해조류'],
+        'sg1103': baseDict['과채'],
+        'sg1104': baseDict['양파'],
+        'sg1105': baseDict['파'],
+        'sg1106': baseDict['마늘생강'],
+        'sg1107': baseDict['건과일견과'],
+        'sg1108': baseDict['양채'],
+        'sg1109': baseDict['버섯'],
+        'sg1110': baseDict['배추'],
+        'sg1111': baseDict['양배추'],
+        'sg1112': baseDict['무'],
+        'sg1113': baseDict['당근'],
+        'sg1114': baseDict['나물'],
+        'sg1115': baseDict['특용농산'],
+        'sg1116': baseDict['새싹허브'],
+        'sg1117': baseDict['두채'],
+        'sg1118': baseDict['감자고구마'],
+        'sg1119': mergeCats('근채', '나물'),
+        'sg1120': mergeCats('엽채', '과채', '근채', '버섯', '새싹허브'),
+        'sg1121': mergeCats('국산과일', '엽채', '과채', '나물', '특용농산'),
+        'sg1122': mergeCats('양배추', '양파', '파', '과채', '버섯', '두채'),
+        'sg1123': mergeCats('국산과일', '수입과일'),
+        'sg1124': baseDict['냉동채소'],
+        'sg1125': baseDict['냉동과일'],
+        'sg1126': baseDict['친환경'],
+        'sg1127': baseDict['전처리'],
+        'sg1128': baseDict['GAP'],
+        'sg1129': baseDict['선물세트'],
+        'sg1130': mergeCats('양채', '과채', '양파', '당근', '마늘생강', '버섯'),
+        'sg1131': baseDict['제주농산'],
+        'sg1132': mergeCats('돈육', '돈육부산물', '우육', '우육부산물', '계육', '계육부산물', '양고기', '오리', '난류', '가공란', '액란'),
+        'sg1133': baseDict['돈육'],
+        'sg1134': baseDict['돈육'],
+        'sg1135': baseDict['돈육부산물'],
+        'sg1136': baseDict['돈육부산물'],
+        'sg1137': baseDict['우육'],
+        'sg1138': baseDict['우육'],
+        'sg1139': baseDict['우육부산물'],
+        'sg1140': baseDict['우육부산물'],
+        'sg1141': baseDict['계육'],
+        'sg1142': baseDict['계육'],
+        'sg1143': baseDict['계육부산물'],
+        'sg1144': baseDict['계육부산물'],
+        'sg1145': baseDict['양고기'],
+        'sg1146': baseDict['오리'],
+        'sg1147': baseDict['난류'],
+        'sg1148': baseDict['가공란'],
+        'sg1149': baseDict['액란']
       };
 
       const rawTokens = memo.split(/[,/\s·|+]+/).map(t => t.trim()).filter(Boolean);
       const expandedKeywords = new Set();
       for (const tok of rawTokens) {
-        expandedKeywords.add(tok.toLowerCase());
-        const base = tok.replace(/류$/, '');
-        if (base && base.length >= 2) expandedKeywords.add(base.toLowerCase());
+        const lowerTok = tok.toLowerCase();
+        const base = lowerTok.replace(/류$/, '');
+        let matchedCat = false;
         for (const [catKey, words] of Object.entries(categoryDict)) {
-          if (tok.includes(catKey) || base === catKey) {
+          const lk = catKey.toLowerCase();
+          if (lowerTok === lk || base === lk || (lk.length >= 2 && lowerTok.includes(lk))) {
             words.forEach(w => expandedKeywords.add(w.toLowerCase()));
+            matchedCat = true;
+          }
+        }
+        // 카테고리에 직접 매핑되지 않은 일반 단어이거나 2글자 이상이면 직접 검색 키워드로도 포함
+        if (!matchedCat || lowerTok.length >= 2) {
+          if (!/^sg\d+$/i.test(lowerTok)) {
+            expandedKeywords.add(lowerTok);
+            if (base && base.length >= 2) expandedKeywords.add(base);
           }
         }
       }
