@@ -9215,47 +9215,42 @@ module.exports = {
     const project = getActiveProject();
     const ws = getWorkspace();
 
-    // 2단계(엑셀 입력) -> 3단계(협력사 매칭) 첫 이동 시 누락 영역(특히 C영역 고객별 수발주) 1회 점검 팝업
+    // 2단계(엑셀 입력) -> 3단계(협력사 매칭) 이동 시 A·B·C 입력 건수 및 누락 여부 점검 팝업
     if (prevTab === 'input' && tabId === 'matching' && !opts.skipStep2Check && project && ws) {
       flushCurrentTabBeforeLeave();
-      ws.step2CheckPromptedScopes = ws.step2CheckPromptedScopes || {};
-      const scopeKey = getCurrentStepScopeKey();
-      if (!ws.step2CheckPromptedScopes[scopeKey]) {
-        const pA = getScopedParsedArea(ws, 'A') || emptyParsed();
-        const pB = getScopedParsedArea(ws, 'B') || emptyParsed();
-        const pC = getScopedParsedArea(ws, 'C') || emptyParsed();
-        const scopeCfg = getActiveScopeConfig(project);
-        const scopeLabel = scopeCfg ? `[${scopeCfg.supplierName || scopeCfg.supplierCode}]` : '[전체 통합]';
-        const missingList = [];
-        if (pA.rows.length === 0) missingList.push('• A영역 (협력사별 일배 수발주) : 미입력');
-        if (pB.rows.length === 0) missingList.push('• B영역 (상품별 일배+간선 수발주) : 미입력');
-        if (pC.rows.length === 0) missingList.push('• C영역 (고객별 수발주 — 후레쉬·입찰·특정 고객사 전용) : 미입력');
+      const pA = getScopedParsedArea(ws, 'A') || emptyParsed();
+      const pB = getScopedParsedArea(ws, 'B') || emptyParsed();
+      const pC = getScopedParsedArea(ws, 'C') || emptyParsed();
+      const scopeCfg = getActiveScopeConfig(project);
+      const scopeLabel = scopeCfg ? `[${scopeCfg.supplierName || scopeCfg.supplierCode}]` : '[전체 통합]';
+      const missingList = [];
+      if (pA.rows.length === 0) missingList.push('• A영역 (협력사별 일배 수발주) : 미입력');
+      if (pB.rows.length === 0) missingList.push('• B영역 (상품별 일배+간선 수발주) : 미입력');
+      if (pC.rows.length === 0) missingList.push('• C영역 (고객별 수발주 — 후레쉬·입찰·특정 고객사 전용) : 미입력');
 
-        const summaryLines = [
-          `${scopeLabel} 현재 입력 현황:`,
-          `  - A영역(일배): ${pA.rows.length.toLocaleString()}행`,
-          `  - B영역(일배+간선): ${pB.rows.length.toLocaleString()}행`,
-          `  - C영역(고객별): ${pC.rows.length.toLocaleString()}행`,
-          ''
-        ];
-        if (missingList.length > 0) {
-          summaryLines.push('⚠ 아래 영역이 비어 있습니다. 고객별 플랜트(특히 후레쉬, 입찰)나 간선 데이터가 빠지지 않았는지 한 번만 확인해 주세요:');
-          summaryLines.push(...missingList);
-        } else {
-          summaryLines.push('A·B·C 영역이 모두 입력되었습니다. 빠진 엑셀 데이터가 없는지 한 번만 확인 후 3단계로 이동해 주세요.');
-        }
-
-        openConfirmModal(
-          '2단계 엑셀 입력 누락 점검 (1회 확인)',
-          summaryLines.join('\n'),
-          '빠진 부분 없음 · 3단계로 이동',
-          () => {
-            ws.step2CheckPromptedScopes[scopeKey] = true;
-            switchTab('matching', { skipStep2Check: true });
-          }
-        );
-        return;
+      const summaryLines = [
+        `${scopeLabel} 현재 엑셀 입력 현황:`,
+        `  • A영역 (협력사 일배): ${pA.rows.length.toLocaleString()}건${pA.rows.length === 0 ? ' (미입력)' : ''}`,
+        `  • B영역 (상품 일배+간선): ${pB.rows.length.toLocaleString()}건${pB.rows.length === 0 ? ' (미입력)' : ''}`,
+        `  • C영역 (고객별 수발주): ${pC.rows.length.toLocaleString()}건${pC.rows.length === 0 ? ' (미입력)' : ''}`,
+        ''
+      ];
+      if (missingList.length > 0) {
+        summaryLines.push('⚠ 아래 영역이 비어 있습니다. 누락된 엑셀 데이터가 없는지 확인해 주세요:');
+        summaryLines.push(...missingList);
+      } else {
+        summaryLines.push('✅ A·B·C 영역이 모두 입력되었습니다. 누락된 데이터가 없는지 확인 후 3단계로 이동해 주세요.');
       }
+
+      openConfirmModal(
+        '2단계 엑셀 입력 건수 · 누락 점검',
+        summaryLines.join('\n'),
+        '누락 없음 · 3단계로 이동',
+        () => {
+          switchTab('matching', { skipStep2Check: true });
+        }
+      );
+      return;
     }
 
     // 다른 화면으로 이동 시 미반영 입력 커밋 + 자동 임시저장
@@ -10888,11 +10883,11 @@ module.exports = {
           <div style="background:var(--primary-soft); border:1px solid var(--primary-border); border-radius:12px; padding:12px 14px; margin-bottom:12px;">
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
               <label class="form-label" style="margin:0; color:var(--primary-hover);">🎯 일부 통제 품목 메모 / 키워드 (예: 엽채류, 과채류, 콩나물, 로메인)</label>
-              <span class="badge badge-info" style="font-size:11px;">상품 리스트 작성은 2단계(엑셀 입력)에서</span>
+              <span class="badge badge-info" style="font-size:11px;">품목 발라내기는 4단계(입고통제·선마감)에서</span>
             </div>
-            <input type="text" class="form-input" style="background:#ffffff;" value="${escapeHtml(cfg.partialMemo || '')}" placeholder="예: 엽채류, 과채류, 상추, 로메인 (적어두면 2단계에서 자동으로 한 번 더 걸러낼 수 있습니다)" onchange="app.updateSupplierField(${idx}, 'partialMemo', this.value)">
+            <input type="text" class="form-input" style="background:#ffffff;" value="${escapeHtml(cfg.partialMemo || '')}" placeholder="예: 엽채류, 과채류, 상추, 로메인 (적어두면 4단계에서 협력사 매칭 후 한 번 더 걸러낼 수 있습니다)" onchange="app.updateSupplierField(${idx}, 'partialMemo', this.value)">
             <div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">
-              1단계에서는 전체/일부 여부와 대략적인 품목만 메모해 두세요. 실제 상품코드 리스트는 <strong>2단계(엑셀 입력)</strong>에서 붙여넣거나 메모 키워드로 자동 걸러낼 수 있습니다.
+              1단계에서는 전체/일부 여부와 대략적인 품목만 메모해 두세요. 먼저 2~3단계에서 협력사 품목을 발라낸 뒤, <strong>4단계(입고통제·선마감)</strong>에서 실제 상품 리스트를 선택하거나 메모로 자동 걸러낼 수 있습니다.
             </div>
           </div>
         ` : ''}
@@ -11059,27 +11054,8 @@ module.exports = {
       suppliers: buildCountOpts(getFilteredInputC('supplier'), i => i.supplierCode || '__EMPTY__', (i, k) => (k === '__EMPTY__' ? '미지정' : `${i.supplierName || k} (${k})`)).sort((a, b) => a.label.localeCompare(b.label))
     } : null;
     const filteredInputCItems = area === 'C' ? getFilteredInputC() : [];
-    const step2SpecificConfigs = scopeCfg
-      ? (scopeCfg.scopeMode === 'SPECIFIC' ? [scopeCfg] : [])
-      : (project.supplierConfigs || []).filter(c => c.scopeMode === 'SPECIFIC');
 
     return `
-      ${step2SpecificConfigs.length > 0 ? `
-        <div class="card" style="margin-bottom:14px;">
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-title">🎯 일부 상품 통제 리스트 설정</span>
-              <span class="card-subtitle">1단계에서 [일부 상품만 통제]로 지정한 협력사입니다. 엑셀을 먼저 붙여넣은 뒤 리스트를 입력하거나 [메모로 자동 걸러내기]를 눌러주세요.</span>
-            </div>
-          </div>
-          <div class="card-body">
-            ${step2SpecificConfigs.map((cfg, sIdx) => `
-              ${step2SpecificConfigs.length > 1 ? `<div style="font-size:12.5px; font-weight:700; color:var(--text-main); margin-bottom:6px;">${escapeHtml(cfg.supplierName || cfg.supplierCode)} (${escapeHtml(cfg.supplierCode)})</div>` : ''}
-              ${renderPartialItemListBox(cfg, ws, `step2_${sIdx}`)}
-            `).join('')}
-          </div>
-        </div>
-      ` : ''}
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
@@ -12393,10 +12369,11 @@ module.exports = {
       ` : ''}
 
       ${activeSupIsSpecific ? `
-        <div class="notice-box ${activeSimilarCount > 0 ? 'notice-warning' : 'notice-success'}" style="padding:11px 16px; margin-bottom:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div class="notice-box ${activeSimilarCount > 0 ? 'notice-warning' : ((activeSup.specificProductCodes || []).length > 0 ? 'notice-success' : 'notice-info')}" style="padding:11px 16px; margin-bottom:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <strong>일부 품목 발라내기 적용 중</strong>
-            <span>[${escapeHtml(activeSup.supplierName || activeSup.supplierCode)}] 지정 <strong>${(activeSup.specificProductCodes || []).length}개</strong> 품목 (수발주 일치 ${activeSupPartialAnalysis ? activeSupPartialAnalysis.matchedCount : 0}개 · ${allMatchRows.length}행)</span>
+            <strong>🎯 일부 상품 통제</strong>
+            ${activeSup.partialMemo ? `<span class="badge badge-info" style="font-size:12px;">1단계 메모: ${escapeHtml(activeSup.partialMemo)}</span>` : ''}
+            <span>지정 <strong>${(activeSup.specificProductCodes || []).length}개</strong> 품목 (수발주 일치 ${activeSupPartialAnalysis ? activeSupPartialAnalysis.matchedCount : 0}개 · ${allMatchRows.length}행)</span>
             ${activeSimilarCount > 0 ? `<span class="badge badge-danger">유사 품목 누락 점검 ${activeSimilarCount}건!</span>` : ''}
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -12404,15 +12381,15 @@ module.exports = {
               <input type="checkbox" data-readonly-safe="true" ${STATE.matrixShowExcludedByPartial ? 'checked' : ''} onchange="app.toggleMatrixShowExcludedByPartial(this.checked)">
               미지정 품목도 같이 보기
             </label>
-            <button class="btn ${activeSimilarCount > 0 ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="app.togglePartialItemPanel()">
-              ${STATE.showPartialItemPanel ? '일부 품목 패널 닫기' : (activeSimilarCount > 0 ? `유사 품목 점검 (${activeSimilarCount}건)` : '리스트 수정')}
+            <button class="btn ${activeSimilarCount > 0 || (activeSup.specificProductCodes || []).length === 0 ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="app.togglePartialItemPanel()">
+              ${STATE.showPartialItemPanel || (activeSup.specificProductCodes || []).length === 0 ? '일부 품목 패널 닫기' : (activeSimilarCount > 0 ? `유사 품목 점검 (${activeSimilarCount}건)` : '리스트 수정')}
             </button>
             <button class="btn btn-secondary btn-sm" onclick="app.resetSupplierPartialList('${escapeHtml(activeSup.supplierCode)}')">전체 품목으로 전환</button>
           </div>
         </div>
       ` : ''}
 
-      ${STATE.showPartialItemPanel && activeSup ? renderPartialItemListBox(activeSup, ws, 'step4') : ''}
+      ${(STATE.showPartialItemPanel || (activeSupIsSpecific && (activeSup.specificProductCodes || []).length === 0)) && activeSup ? renderPartialItemListBox(activeSup, ws, 'step4') : ''}
 
       <!-- 달력 기간 이동 + 보기 설정 바 -->
       <div class="filter-bar" style="flex-direction:column; align-items:stretch; gap:10px;">
@@ -15555,7 +15532,7 @@ module.exports = {
                   <tr>
                     <td><strong>🎯 일부 상품만 통제</strong></td>
                     <td>협력사 중 <strong>특정 상품만</strong> 쉴 때</td>
-                    <td>1단계에서 <strong>[🎯 일부 상품만 통제]</strong> 선택 + 품목 메모(예: 엽채류, 과채류) 입력 → <strong>2단계(엑셀 입력)</strong>에서 상품 리스트 붙여넣기 또는 <strong>[✨ 메모로 자동 걸러내기]</strong></td>
+                    <td>1단계에서 <strong>[🎯 일부 상품만 통제]</strong> 선택 + 품목 메모(예: 엽채류, 과채류) 입력 → 2~3단계에서 협력사 매칭 완료 후 <strong>4단계(입고통제·선마감)</strong>에서 상품 리스트 붙여넣기 또는 <strong>[✨ 메모로 자동 걸러내기]</strong></td>
                   </tr>
                 </tbody>
               </table>
@@ -20509,11 +20486,15 @@ module.exports = {
         }
       }
 
-      // 해당 협력사 엑셀(A/B/C)에서 전체 SKU 수집
+      // 3단계에서 이미 발라낸 해당 협력사 매칭 성공 품목 우선 수집 (없으면 A/B/C 엑셀에서 수집)
       const skuMap = new Map();
-      const collectRows = (rows) => {
-        if (!Array.isArray(rows)) return;
-        for (const r of rows) {
+      const mSum = getScopedMatchSummary(ws);
+      const matchedResults = (mSum && Array.isArray(mSum.results))
+        ? mSum.results.filter(r => r.status === 'SUCCESS' && String(r.matchedSupplierCode || '').trim() === supplierCode)
+        : [];
+      if (matchedResults.length > 0) {
+        for (const res of matchedResults) {
+          const r = res.row || {};
           const pc = String(r.productCode || '').trim();
           if (!pc) continue;
           const pn = String(r.productName || '').trim();
@@ -20521,13 +20502,25 @@ module.exports = {
             skuMap.set(pc, pn);
           }
         }
-      };
-      const pA = getScopedParsedArea(ws, 'A');
-      const pB = getScopedParsedArea(ws, 'B');
-      const pC = getScopedParsedArea(ws, 'C');
-      collectRows(pA && pA.rows);
-      collectRows(pB && pB.rows);
-      collectRows(pC && pC.rows);
+      } else {
+        const collectRows = (rows) => {
+          if (!Array.isArray(rows)) return;
+          for (const r of rows) {
+            const pc = String(r.productCode || '').trim();
+            if (!pc) continue;
+            const pn = String(r.productName || '').trim();
+            if (!skuMap.has(pc) || (!skuMap.get(pc) && pn)) {
+              skuMap.set(pc, pn);
+            }
+          }
+        };
+        const pA = getScopedParsedArea(ws, 'A');
+        const pB = getScopedParsedArea(ws, 'B');
+        const pC = getScopedParsedArea(ws, 'C');
+        collectRows(pA && pA.rows);
+        collectRows(pB && pB.rows);
+        collectRows(pC && pC.rows);
+      }
 
       if (skuMap.size === 0) {
         showToast('먼저 아래에 ERP 엑셀 데이터를 붙여넣어 주세요. 엑셀이 있으면 메모 키워드로 자동 걸러낼 수 있습니다.', 'info');
