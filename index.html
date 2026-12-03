@@ -19904,9 +19904,14 @@ module.exports = {
 
       const headers = [
         '협력사명', '협력사코드', '상품코드', '상품명', '플랜트', '플랜트명', '배치', '공급유형', '정상마감',
-        ...dateCols.map(c => `${c.date}(${c.dayLabel || ''})`)
+        ...dateCols.map(c => c.label ? `${c.date.slice(0, 4)}-${c.label}` : c.date)
       ];
       const lines = [headers.map(csvEsc).join(',')];
+
+      const excelText = (v) => {
+        const s = String(v === null || v === undefined ? '' : v).trim();
+        return s ? `="${s.replace(/"/g, '""')}"` : '';
+      };
 
       for (const res of filteredRows) {
         const r = res.row || {};
@@ -19916,28 +19921,28 @@ module.exports = {
         const cutoffStr = `${r.cutoffDay || ''} ${r.cutoffTime || ''}`.trim();
         const rowCells = [
           supName,
-          supCode,
-          r.productCode || '',
+          excelText(supCode),
+          excelText(r.productCode || ''),
           r.productName || '',
           r.plant || '',
           r.plantName || '',
-          r.batch || '',
+          r.batch || r.batchCode || '',
           supplyType,
           cutoffStr
         ];
         for (const col of dateCols) {
-          if (col.isSunday) {
+          if (col.isSun) {
             rowCells.push('입고없음');
             continue;
           }
-          const tgt = targetMap.get(`${r.productCode}#${r.plant}#${r.batch}#${col.date}`);
+          const tgt = targetMap.get(`${r.productCode}#${r.plant}#${r.batchCode}#${col.date}`);
           if (!tgt || tgt.status === '제외') {
             rowCells.push('');
           } else if (Number(tgt.controlType) === 1) {
             rowCells.push('입고통제');
           } else if (Number(tgt.controlType) === 2) {
             const pDate = tgt.preCutoffDate ? tgt.preCutoffDate.slice(5) : '';
-            const pTime = tgt.preCutoffTime || '';
+            const pTime = E.cutoffManager ? E.cutoffManager.formatTimeDisplay(tgt.preCutoffTime || '').slice(0, 5) : (tgt.preCutoffTime || '');
             rowCells.push(`선마감(${pDate} ${pTime})`.trim());
           } else {
             rowCells.push('');
