@@ -9790,7 +9790,7 @@ module.exports = {
       const mSum = comp && comp.matchSummary;
       const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
       const s3Done = Boolean(s.noControlNeeded || (s2Done && mSum && matchIssues === 0));
-      const supTargets = (comp && Array.isArray(comp.controlTargets)) ? comp.controlTargets : [];
+      const supTargets = (ws.calculatedTargets || []).filter(t => t.supplierCode === code);
       const s4Done = Boolean(s.noControlNeeded || supTargets.length > 0);
       const dateGroups = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(supTargets) : [];
       const copiedList = ws.copiedDates || [];
@@ -9947,7 +9947,7 @@ module.exports = {
       const mSum = comp && comp.matchSummary;
       const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
       const s3 = Boolean(s.noControlNeeded || (s2 && mSum && matchIssues === 0));
-      const supTargets = (comp && Array.isArray(comp.controlTargets)) ? comp.controlTargets : [];
+      const supTargets = (ws.calculatedTargets || []).filter(t => t.supplierCode === code);
       const s4 = Boolean(s.noControlNeeded || supTargets.length > 0);
       const dateGroups = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(supTargets) : [];
       const copiedList = ws.copiedDates || [];
@@ -9994,7 +9994,7 @@ module.exports = {
                 <select class="form-select" data-readonly-safe="true" style="font-size:12px; font-weight:700; padding:6px 8px;" onchange="app.selectSidebarSupplier(this.value)">
                   ${allStats.map(({ sup, st }, i) => `
                     <option value="${escapeHtml(sup.supplierCode)}" ${scopeCfg && scopeCfg.supplierCode === sup.supplierCode ? 'selected' : ''}>
-                      ${i + 1}. ${escapeHtml(sup.supplierName || sup.supplierCode)} (${st.doneCount}/5)
+                      ${i + 1}. ${escapeHtml(sup.supplierName || sup.supplierCode)} (${st.doneCount}/5단계)
                     </option>
                   `).join('')}
                 </select>
@@ -14770,7 +14770,7 @@ module.exports = {
       const copiedList = (wsCur && wsCur.copiedDates) || [];
       const isSupCopiedDone = (c) => {
         const comp = wsCur && wsCur.supplierComputed && wsCur.supplierComputed[c.supplierCode];
-        const tgs = (comp && Array.isArray(comp.controlTargets)) ? comp.controlTargets : [];
+        const tgs = (wsCur && Array.isArray(wsCur.calculatedTargets)) ? wsCur.calculatedTargets.filter(t => t.supplierCode === c.supplierCode) : [];
         const dgs = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(tgs) : [];
         return dgs.length > 0 && dgs.every(g => copiedList.includes(`${c.supplierCode}::${g.date}`));
       };
@@ -15122,8 +15122,8 @@ module.exports = {
       <div class="card">
         <div class="card-header">
           <div class="card-title-group">
-            <span class="card-title">전사 사용자별 프로젝트 · 아카이브 (${ov.allProjects.length}건)</span>
-            <span class="card-subtitle">모든 MD가 임시저장·아카이브한 프로젝트를 조회하고 사본으로 열어 검토할 수 있습니다.</span>
+            <span class="card-title">전사 사용자별 프로젝트 · 아카이브 (${filteredProjects.filter(p => !String(p.id || '').startsWith('INSPECT-') && !String(p.name || '').startsWith('[검토사본')).length}건)</span>
+            <span class="card-subtitle">모든 MD가 작성·아카이브한 프로젝트를 사본 생성 없이 팝업으로 바로 확인할 수 있습니다.</span>
           </div>
         </div>
         <div class="card-body">
@@ -15163,9 +15163,12 @@ module.exports = {
                 </tr>
               </thead>
               <tbody>
-                ${filteredProjects.length === 0
-                  ? '<tr><td colspan="8" style="text-align:center; padding:24px; color:#94a3b8;">조회된 프로젝트가 없습니다.</td></tr>'
-                  : filteredProjects.map(p => `
+                ${(() => {
+                  const cleanProjects = filteredProjects.filter(p => !String(p.id || '').startsWith('INSPECT-') && !String(p.name || '').startsWith('[검토사본'));
+                  if (cleanProjects.length === 0) {
+                    return '<tr><td colspan="8" style="text-align:center; padding:24px; color:#94a3b8;">조회된 프로젝트가 없습니다.</td></tr>';
+                  }
+                  return cleanProjects.map(p => `
                     <tr>
                       <td><strong>${escapeHtml(p.ownerName)}</strong> <small style="color:#64748b;">(${escapeHtml(p.ownerUsername)})</small></td>
                       <td>
@@ -15179,11 +15182,12 @@ module.exports = {
                       <td style="font-size:11.5px;">${formatDateTime(p.completedAt)}</td>
                       <td>
                         <button class="btn btn-soft btn-sm" onclick="app.adminInspectProject('${escapeHtml(p.ownerId)}', '${escapeHtml(p.id)}')">
-                          📥 사본 열어 검토
+                          🔍 내용 보기
                         </button>
                       </td>
                     </tr>
-                  `).join('')}
+                  `).join('');
+                })()}
               </tbody>
             </table>
           </div>
@@ -15197,6 +15201,151 @@ module.exports = {
   // ==========================================
   function renderModal() {
     if (!STATE.activeModal) return '';
+
+    if (STATE.activeModal === 'adminInspect') {
+      const md = STATE.modalData || {};
+      const proj = md.project || {};
+      const ws = md.workspace || {};
+      const onlyDone = md.onlyDone !== false;
+      const allSups = (proj.supplierConfigs || []).filter(c => c.supplierCode);
+      const calcTargets = ws.calculatedTargets || [];
+      const copiedList = ws.copiedDates || [];
+      const archMeta = ws.archiveSummaryMeta || {};
+
+      const rows = allSups.map(s => {
+        const code = s.supplierCode;
+        const directEntries = Object.entries(s.dateRules || {})
+          .filter(([dt, r]) => r && r.mode && r.mode !== 'EXCLUDE' && !(E.controlEngine.isSunday && E.controlEngine.isSunday(dt)) && isDateWithinControlPeriod(proj, dt))
+          .sort(([a], [b]) => a.localeCompare(b));
+        const supTargets = calcTargets.filter(t => t.supplierCode === code);
+        const dateGroups = E.erpFormatter ? E.erpFormatter.groupByDeliveryDate(supTargets) : [];
+        const copiedCnt = dateGroups.filter(g => copiedList.includes(`${code}::${g.date}`)).length;
+        const meta = archMeta[code] || {};
+        const isDone = Boolean(s.noControlNeeded || supTargets.length > 0 || directEntries.length > 0 || meta.sapRegistered);
+        return { s, directEntries, supTargets, dateGroups, copiedCnt, meta, isDone };
+      });
+
+      const doneCount = rows.filter(r => r.isDone).length;
+      const visibleRows = onlyDone ? rows.filter(r => r.isDone) : rows;
+
+      return `
+        <div class="modal-overlay" onclick="if(event.target===this) app.closeModal()">
+          <div class="modal-container" style="max-width:920px;">
+            <div class="modal-header">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span class="modal-title">🔍 [${escapeHtml(md.ownerName || 'MD')}] ${escapeHtml(proj.name || '')}</span>
+                <span class="badge ${getStatusBadgeClass(proj.status)}">${escapeHtml(proj.status || '작성 중')}</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" onclick="app.closeModal()">✕</button>
+            </div>
+            <div class="modal-body">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; background:var(--surface-sub); border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:12.5px;">
+                <div style="display:flex; gap:14px; flex-wrap:wrap;">
+                  <span>통제기간: <strong>${escapeHtml(proj.controlTargetStartDate || '-')} ~ ${escapeHtml(proj.controlTargetEndDate || '-')}</strong></span>
+                  <span>전체 협력사: <strong>${allSups.length}곳</strong></span>
+                  <span>작성 완료·진행: <strong style="color:var(--primary);">${doneCount}곳</strong></span>
+                  <span>총 산출건: <strong style="color:var(--primary);">${calcTargets.length}건</strong></span>
+                </div>
+                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:var(--text-main);">
+                  <input type="checkbox" ${onlyDone ? 'checked' : ''} onchange="app.toggleAdminInspectOnlyDone(this.checked)">
+                  작성 완료된 협력사만 보기 (${doneCount}곳)
+                </label>
+              </div>
+
+              <div class="table-container" style="max-height:460px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>협력사명 (코드)</th>
+                      <th style="width:100px;">통제 방식</th>
+                      <th>통제 · 선마감 일정</th>
+                      <th style="width:82px; text-align:right;">산출 건수</th>
+                      <th style="width:92px; text-align:center;">ERP 복사</th>
+                      <th style="width:86px; text-align:center;">SAP 반영</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${visibleRows.length === 0 ? `
+                      <tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">
+                        ${allSups.length === 0 ? '아직 등록된 협력사가 없습니다.' : '작성 완료된 협력사가 아직 없습니다. 위 체크박스를 해제하면 전체 목록을 볼 수 있습니다.'}
+                      </td></tr>
+                    ` : visibleRows.map(({ s, directEntries, supTargets, dateGroups, copiedCnt, meta }) => {
+                      const modeHtml = s.noControlNeeded
+                        ? '<span class="badge badge-success">해당없음</span>'
+                        : (s.scopeMode === 'SPECIFIC'
+                          ? `<span class="badge badge-info">일부 (${(s.specificProductCodes || []).length}개)</span>`
+                          : '<span class="badge badge-secondary">전체 통제</span>');
+                      const schedHtml = s.noControlNeeded
+                        ? '<span style="color:var(--success); font-weight:600;">정상 출고 (통제 없음)</span>'
+                        : (directEntries.length > 0
+                          ? `<span style="color:var(--primary); font-weight:600;">${escapeHtml(directEntries.map(([dt, r]) => `${formatMdShort(dt)}(${r.mode === 'PRECUTOFF' ? '선마감' : '통제'})`).join(', '))}</span>`
+                          : '<span style="color:var(--text-muted);">미설정</span>');
+                      const copyHtml = s.noControlNeeded
+                        ? '<span class="badge badge-success">완료</span>'
+                        : (dateGroups.length > 0
+                          ? `<span class="badge ${copiedCnt === dateGroups.length ? 'badge-success' : 'badge-info'}">${copiedCnt}/${dateGroups.length}일</span>`
+                          : '<span style="color:var(--text-muted);">-</span>');
+                      const sapHtml = (s.noControlNeeded || meta.sapRegistered)
+                        ? '<span class="badge badge-success">완료</span>'
+                        : '<span class="badge badge-secondary">대기</span>';
+                      return `
+                        <tr>
+                          <td>
+                            <strong>${escapeHtml(s.supplierName || s.supplierCode)}</strong>
+                            <div style="font-size:11px; color:var(--text-muted); font-family:monospace;">${escapeHtml(s.supplierCode)}</div>
+                          </td>
+                          <td>${modeHtml}</td>
+                          <td style="font-size:12px;">${schedHtml}</td>
+                          <td style="text-align:right; font-weight:700;">${s.noControlNeeded ? '-' : `${supTargets.length}건`}</td>
+                          <td style="text-align:center;">${copyHtml}</td>
+                          <td style="text-align:center;">${sapHtml}</td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-primary" onclick="app.closeModal()">닫기</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (STATE.activeModal === 'addSingleSupplier') {
+      const p = getActiveProject();
+      const defaultReason = (p && p.reason) || '협력사 전체 휴무';
+      return `
+        <div class="modal-overlay" onclick="if(event.target===this) app.closeModal()">
+          <div class="modal-container" style="max-width:460px;">
+            <div class="modal-header">
+              <span class="modal-title">+ 협력사 1곳 추가</span>
+              <button class="btn btn-secondary btn-sm" onclick="app.closeModal()">✕</button>
+            </div>
+            <div class="modal-body">
+              <div class="form-group">
+                <label class="form-label">협력사코드 <span style="color:var(--danger);">*</span></label>
+                <input type="text" id="inp-single-sup-code" class="form-input" placeholder="예: 2968101216" autofocus>
+              </div>
+              <div class="form-group">
+                <label class="form-label">협력사명 <span style="color:var(--danger);">*</span></label>
+                <input type="text" id="inp-single-sup-name" class="form-input" placeholder="예: 농업회사법인 하늘농원">
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label class="form-label">통제 사유</label>
+                <input type="text" id="inp-single-sup-reason" class="form-input" value="${escapeHtml(defaultReason)}" placeholder="예: 협력사 전체 휴무">
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-secondary" onclick="app.closeModal()">취소</button>
+              <button class="btn btn-primary" onclick="app.submitSingleSupplierAdd()">추가하고 바로 설정 →</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
     if (STATE.activeModal === 'bulkAddSuppliers') {
       const p = getActiveProject();
@@ -19748,9 +19897,60 @@ module.exports = {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     addSupplierAndFocus() {
-      STATE.activeSupplierScope = '';
-      this.addSupplierConfig();
+      STATE.activeModal = 'addSingleSupplier';
+      STATE.modalData = {};
+      renderApp();
+      setTimeout(() => {
+        const el = document.getElementById('inp-single-sup-code');
+        if (el) el.focus();
+      }, 30);
+    },
+    submitSingleSupplierAdd() {
+      const p = getActiveProject();
+      const ws = getWorkspace();
+      if (!p) return;
+      const code = (document.getElementById('inp-single-sup-code')?.value || '').trim();
+      const name = (document.getElementById('inp-single-sup-name')?.value || '').trim();
+      const reason = (document.getElementById('inp-single-sup-reason')?.value || '').trim() || p.reason || '협력사 전체 휴무';
+      if (!code) {
+        showToast('협력사코드를 입력해 주세요.', 'warning');
+        return;
+      }
+      // 빈 유령 항목 정리
+      p.supplierConfigs = (p.supplierConfigs || []).filter(c => String(c.supplierCode || '').trim());
+      const existing = p.supplierConfigs.find(c => String(c.supplierCode || '').trim() === code);
+      if (existing) {
+        if (name && !existing.supplierName) existing.supplierName = name;
+        STATE.activeModal = null;
+        STATE.activeSupplierScope = code;
+        STATE.activeTab = 'project';
+        saveStateToStorage({ immediate: true });
+        showToast(`이미 등록된 협력사 [${existing.supplierName || code}] 화면으로 이동했습니다.`, 'info');
+        renderApp();
+        return;
+      }
+      const dateRules = {};
+      for (const dt of (p.noShipmentDates || [])) {
+        if (E.controlEngine.isSunday && E.controlEngine.isSunday(dt)) continue;
+        if (!isDateWithinControlPeriod(p, dt)) continue;
+        dateRules[dt] = { mode: 'BLOCK', isExtraPreCutoffDate: true, applyToAllRows: true };
+      }
+      p.supplierConfigs.push({
+        supplierCode: code,
+        supplierName: name || code,
+        holidayDates: [],
+        dateRules,
+        scopeMode: 'ALL',
+        specificProductCodes: [],
+        reason
+      });
+      STATE.activeModal = null;
+      STATE.activeSupplierScope = code;
       STATE.activeTab = 'project';
+      if (ws) recomputeWorkspace(p, ws, { fromStep: 1, scopeCode: code });
+      syncUiCursors();
+      saveStateToStorage({ immediate: true });
+      showToast(`협력사 [${name || code}] 추가 완료! 휴무일을 설정해 주세요.`);
       renderApp();
     },
 
@@ -20469,12 +20669,8 @@ module.exports = {
           return;
         }
 
-        const copyId = `INSPECT-${Date.now().toString(36).toUpperCase()}`;
         const clonedProj = JSON.parse(JSON.stringify(data.project));
         const ownerName = (data.owner && data.owner.displayName) || clonedProj.assignedMd || ownerId;
-        clonedProj.id = copyId;
-        clonedProj.name = `[검토사본 · ${ownerName}] ${clonedProj.name}`;
-        STATE.projects.unshift(clonedProj);
 
         const sWs = data.workspace || {};
         const ws = createEmptyWorkspace(Boolean(sWs.isDemo));
@@ -20493,16 +20689,21 @@ module.exports = {
         ws.aiAuditChecked = (sWs.aiAuditChecked && typeof sWs.aiAuditChecked === 'object') ? JSON.parse(JSON.stringify(sWs.aiAuditChecked)) : {};
         ws.rawActualErpText = sWs.rawActualErpText || '';
         ws.auditLogs = Array.isArray(sWs.auditLogs) ? sWs.auditLogs : [];
-        STATE.workspaces[copyId] = ws;
-        STATE.activeProjectId = copyId;
-        STATE.activeSupplierScope = '';
         recomputeWorkspace(clonedProj, ws, { silent: true, preserveEdits: false, skipSave: true });
-        saveStateToStorage({ immediate: true });
-        showToast(`${ownerName}님의 프로젝트를 관리자 작업공간에 사본으로 열었습니다.`);
-        switchTab('home');
+
+        // 관리자 작업공간에 사본을 만들지 않고 깔끔한 읽기 전용 팝업으로 바로 표시
+        STATE.activeModal = 'adminInspect';
+        STATE.modalData = { ownerName, project: clonedProj, workspace: ws, onlyDone: true };
+        renderApp();
       } catch (err) {
         console.error('[adminInspectProject]', err);
-        showToast(`사본 열기 중 오류 발생: ${(err && err.message) || err}`, 'error');
+        showToast(`프로젝트 조회 중 오류 발생: ${(err && err.message) || err}`, 'error');
+      }
+    },
+    toggleAdminInspectOnlyDone(checked) {
+      if (STATE.activeModal === 'adminInspect' && STATE.modalData) {
+        STATE.modalData.onlyDone = Boolean(checked);
+        renderApp();
       }
     },
 
