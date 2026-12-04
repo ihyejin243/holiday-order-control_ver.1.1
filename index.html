@@ -8582,6 +8582,16 @@ module.exports = {
   function isStepReadOnly(ws, tabId) {
     const stepNum = WORKFLOW_STEP_NUM[tabId];
     if (!stepNum || stepNum > 4 || !ws) return false;
+    // 새로 추가되었거나 아직 데이터/일정이 전혀 없는 협력사는 1단계 잠금 해제 (이전 삭제 후 재등록 잔여 상태 방지)
+    const code = STATE.activeSupplierScope || '';
+    if (stepNum === 1 && code) {
+      const p = getActiveProject();
+      const cfg = p && (p.supplierConfigs || []).find(c => c.supplierCode === code);
+      const inp = ws.supplierInputs && ws.supplierInputs[code];
+      const hasExcel = Boolean(inp && ((inp.rawTextA || '').trim() || (inp.rawTextB || '').trim() || (inp.rawTextC || '').trim()));
+      const hasDates = Boolean(cfg && (cfg.noControlNeeded || (cfg.holidayDates || []).length > 0 || Object.values(cfg.dateRules || {}).some(r => r && r.mode && r.mode !== 'EXCLUDE')));
+      if (!hasExcel && !hasDates) return false;
+    }
     return stepNum < getScopeMaxStep(ws);
   }
 
@@ -13933,14 +13943,13 @@ module.exports = {
   }
 
   function buildArchiveSummaryTsv(project, ws) {
-    const headers = ['No', '종류', '협력사', '협력사명', '주요상품', '입고불가(고객입고 기준)', 'TXT/복사', '통제 수', 'SAP 등록 여부', 'SAP/협력사 재확인', '메모'];
+    const headers = ['No', '협력사', '협력사명', '주요상품', '입고불가(고객입고 기준)', 'TXT/복사', '통제 수', 'SAP 등록 여부', 'SAP/협력사 재확인', '메모'];
     const configs = getValidArchiveSupplierConfigs(project);
     const lines = [headers.join('\t')];
     configs.forEach((cfg, idx) => {
       const r = buildSupplierArchiveSummaryRow(project, ws, cfg, idx);
       lines.push([
         r.no,
-        r.category,
         r.supplierCode,
         r.supplierName,
         r.mainProducts,
@@ -13996,7 +14005,6 @@ module.exports = {
                 <thead>
                   <tr>
                     <th style="width:42px; text-align:center;">No</th>
-                    <th style="width:74px;">종류</th>
                     <th style="width:110px;">협력사</th>
                     <th style="min-width:165px;">협력사명</th>
                     <th style="min-width:140px;">주요상품</th>
@@ -14014,9 +14022,6 @@ module.exports = {
                     return `
                       <tr>
                         <td style="text-align:center; font-weight:700; color:var(--text-muted);">${r.no}</td>
-                        <td>
-                          <input type="text" class="form-input" style="padding:4px 6px; font-size:12px; width:64px;" value="${escapeHtml(r.category)}" onchange="app.updateArchiveSummaryMeta('${sc}', 'category', this.value)">
-                        </td>
                         <td style="font-family:monospace; font-size:12px;">${sc}</td>
                         <td style="font-weight:700; color:var(--text-main);">${escapeHtml(r.supplierName)}</td>
                         <td>
@@ -15397,7 +15402,11 @@ module.exports = {
                 </div>
                 <div class="form-group" style="margin-bottom:0;">
                   <label class="form-label">통제 사유</label>
-                  <input type="text" id="inp-single-sup-reason" class="form-input" value="${escapeHtml(defaultReason)}" placeholder="예: 협력사 전체 휴무">
+                  <select id="inp-single-sup-reason" class="form-select">
+                    ${['휴일(명절 등)', '가락시장 휴무', '기타'].map(r => `
+                      <option value="${r}" ${defaultReason === r ? 'selected' : ''}>${r}</option>
+                    `).join('')}
+                  </select>
                 </div>
               </div>
               <div class="modal-footer">
@@ -15437,10 +15446,13 @@ module.exports = {
               <div class="form-group" style="margin-bottom:0;">
                 <label class="form-label">공통 통제 사유</label>
                 <select id="sel-bulk-suppliers-reason" class="form-select">
-                  ${['협력사 전체 휴무', '특정 상품 공급 중단', '물류·배송 운영 중단', '주문 접수 중단', '기타'].map(r => `
+                  ${['휴일(명절 등)', '가락시장 휴무', '기타'].map(r => `
                     <option value="${r}" ${defaultReason === r ? 'selected' : ''}>${r}</option>
                   `).join('')}
                 </select>
+                <div style="font-size:11.5px; color:var(--text-muted); margin-top:5px;">
+                  전체 통제 / 일부 상품 통제 / 해당없음은 등록 후 1단계에서 협력사별로 선택할 수 있습니다.
+                </div>
               </div>
             </div>
             <div class="modal-footer">
@@ -17022,6 +17034,10 @@ module.exports = {
         };
         p.supplierConfigs.push(cfg);
         existingMap.set(item.supplierCode, cfg);
+        if (ws) {
+          ws.supplierMaxStep = ws.supplierMaxStep || {};
+          ws.supplierMaxStep[item.supplierCode] = 1;
+        }
         addedCount++;
       }
 
@@ -17354,10 +17370,17 @@ module.exports = {
         if (curIdx >= 0) p.supplierConfigs.splice(curIdx, 1);
 
         if (code) {
-          // 해당 협력사 전용 엑셀 데이터 및 매트릭스 수동지정 정리
+          // 해당 협력사 전용 엑셀 데이터·진행 단계·복사 이력·매트릭스 수동지정 완전 정리
           if (ws.supplierInputs && ws.supplierInputs[code]) {
             delete ws.supplierInputs[code];
           }
+          if (ws.supplierMaxStep && ws.supplierMaxStep[code] !== undefined) {
+            delete ws.supplierMaxStep[code];
+          }
+          if (ws.step2CheckPromptedScopes && ws.step2CheckPromptedScopes[code] !== undefined) {
+            delete ws.step2CheckPromptedScopes[code];
+          }
+          clearScopedCopiedDates(ws, code);
           if (ws.matrixCellOverrides && Object.keys(ws.matrixCellOverrides).length > 0) {
             const supRowPrefixes = new Set(
               ((ws.matchSummary && ws.matchSummary.results) || [])
@@ -20102,6 +20125,10 @@ module.exports = {
         specificProductCodes: [],
         reason
       });
+      if (ws) {
+        ws.supplierMaxStep = ws.supplierMaxStep || {};
+        ws.supplierMaxStep[code] = 1;
+      }
       STATE.activeModal = null;
       STATE.activeSupplierScope = code;
       STATE.activeTab = 'project';
