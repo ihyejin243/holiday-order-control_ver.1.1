@@ -9572,6 +9572,13 @@ module.exports = {
     const isAdmin = STATE.currentUser.role === 'ADMIN';
     const savedTimeStr = STATE.lastSavedAt ? formatTimeOnly(STATE.lastSavedAt) : '';
 
+    // 같은 탭·같은 협력사 내 재렌더링 시 스크롤 위치(화면 + 매트릭스 가로/세로) 보존
+    const sameView = STATE._lastRenderedTab === STATE.activeTab && STATE._lastRenderedSupplier === STATE.activeSupplierScope;
+    const prevWinX = sameView ? window.scrollX : 0;
+    const prevWinY = sameView ? window.scrollY : 0;
+    const prevMatrixEl = sameView ? document.getElementById('matrix-scroll-container') : null;
+    const prevMatrixScroll = prevMatrixEl ? { left: prevMatrixEl.scrollLeft, top: prevMatrixEl.scrollTop } : null;
+
     root.innerHTML = `
       <!-- 상단 글로벌 헤더 -->
       <header class="app-header">
@@ -9728,6 +9735,19 @@ module.exports = {
     `;
 
     bindDynamicEvents();
+
+    STATE._lastRenderedTab = STATE.activeTab;
+    STATE._lastRenderedSupplier = STATE.activeSupplierScope;
+    if (sameView) {
+      if (prevMatrixScroll) {
+        const newMatrixEl = document.getElementById('matrix-scroll-container');
+        if (newMatrixEl) {
+          newMatrixEl.scrollLeft = prevMatrixScroll.left;
+          newMatrixEl.scrollTop = prevMatrixScroll.top;
+        }
+      }
+      window.scrollTo(prevWinX, prevWinY);
+    }
   }
 
   function renderActiveView() {
@@ -12695,7 +12715,7 @@ module.exports = {
       </div>
 
       <!-- 엑셀형 달력 매트릭스 테이블 -->
-      <div class="table-container" style="max-height:560px;">
+      <div class="table-container" id="matrix-scroll-container" style="max-height:560px;">
         <table class="matrix-table">
           <thead>
             <tr>
