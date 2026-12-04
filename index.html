@@ -9116,6 +9116,13 @@ module.exports = {
       .trim();
   }
 
+  function shortSapFilenamePart(str, maxLen = 10) {
+    return String(str || '')
+      .replace(/농업회사법인|영어조합법인|영농조합법인|주식회사|\(주\)|㈜/g, '')
+      .replace(/[^0-9A-Za-z가-힣]+/g, '')
+      .slice(0, maxLen) || 'SAP';
+  }
+
   function downloadTextFile(filename, content, options = {}) {
     const {
       mimeType = 'text/tab-separated-values;charset=utf-8;',
@@ -9131,8 +9138,10 @@ module.exports = {
     a.download = filename;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      try { document.body.removeChild(a); } catch {}
+      try { URL.revokeObjectURL(url); } catch {}
+    }, 10000);
   }
 
   // ==========================================
@@ -14373,6 +14382,9 @@ module.exports = {
                   <button type="button" class="btn btn-primary btn-sm" onclick="app.downloadFilteredReuploadSapTxt()" title="현재 필터된 누락·불일치 항목을 SAP 7컬럼 업로드용 TXT 파일로 바로 다운로드합니다">
                     ⚡ SAP 재업로드 TXT (${filteredReuploadCount.toLocaleString()}건)
                   </button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="app.copyFilteredReuploadSapTsv()" title="TXT 다운로드가 막힐 때 클립보드로 바로 복사합니다">
+                    📋 재업로드 복사
+                  </button>
                 ` : ''}
                 ${filteredUnresolvedCount > 0 ? `
                   <button type="button" class="btn btn-soft btn-sm" onclick="app.downloadFilteredVerifyErrorsCsv()" title="현재 필터된 불일치 항목만 엑셀(CSV)로 다운로드">
@@ -16397,15 +16409,14 @@ module.exports = {
         const scopeCfg = getActiveScopeConfig(project);
         const scopedTargets = getScopedTargets(ws);
         const res = E.erpFormatter.generateErpTsv(scopedTargets, date);
-        const projPart = sanitizeFilenamePart(project?.name || '휴일통제프로젝트');
-        const supplierPart = scopeCfg
-          ? sanitizeFilenamePart(scopeCfg.supplierName || scopeCfg.supplierCode)
-          : ((project?.suppliers || []).length === 1
-            ? sanitizeFilenamePart(project.suppliers[0].supplierName || project.suppliers[0].supplierCode)
-            : '전체통합');
-        const countPart = `${res.exportedCount}건`;
-        const dateSuffix = date === 'ALL' ? '' : `_${date}`;
-        const filename = `${projPart}_${supplierPart}_${countPart}${dateSuffix}.txt`;
+        const rawSupName = scopeCfg
+          ? (scopeCfg.supplierName || scopeCfg.supplierCode)
+          : ((project?.supplierConfigs || []).length === 1
+            ? (project.supplierConfigs[0].supplierName || project.supplierConfigs[0].supplierCode)
+            : '전체');
+        const supShort = shortSapFilenamePart(rawSupName, 10);
+        const datePart = date === 'ALL' ? '전체' : String(date || '').replace(/[^0-9]/g, '').slice(4, 8) || '전체';
+        const filename = `SAP_${supShort}_${datePart}_${res.exportedCount}건.txt`;
         // SAP ERP 업로드용 순수 탭 구분 TXT (BOM 제외, Windows CRLF 줄바꿈)
         downloadTextFile(filename, res.tsvText, {
           mimeType: 'text/plain;charset=utf-8;',
@@ -19660,13 +19671,16 @@ module.exports = {
         showToast('SAP 규격으로 출력 가능한 항목이 없습니다.', 'warning');
         return;
       }
-      const projPart = sanitizeFilenamePart((p && p.name) || '휴일통제프로젝트');
-      let supPart = '전체누락';
+      let supPart = '';
       if (STATE.verifySupplierFilter && STATE.verifySupplierFilter !== '__EXCESS__') {
         const cfg = ((p && p.supplierConfigs) || []).find(c => c.supplierCode === STATE.verifySupplierFilter);
-        supPart = sanitizeFilenamePart((cfg && (cfg.supplierName || cfg.supplierCode)) || STATE.verifySupplierFilter);
+        supPart = shortSapFilenamePart((cfg && (cfg.supplierName || cfg.supplierCode)) || STATE.verifySupplierFilter, 10);
       }
-      const filename = `${projPart}_${supPart}_SAP재업로드_${res.exportedCount}건.txt`;
+      const uniqueDates = Array.from(new Set(targets.map(t => t.deliveryControlDate).filter(Boolean))).sort();
+      const datePart = uniqueDates.length === 1 ? uniqueDates[0].replace(/[^0-9]/g, '').slice(4, 8) : '전체';
+      const filename = supPart
+        ? `SAP재업로드_${supPart}_${datePart}_${res.exportedCount}건.txt`
+        : `SAP재업로드_${datePart}_${res.exportedCount}건.txt`;
       downloadTextFile(filename, res.tsvText, {
         mimeType: 'text/plain;charset=utf-8;',
         includeBom: false,
@@ -19675,6 +19689,22 @@ module.exports = {
       addAuditLog(ws, 'SAP 재업로드 TXT 저장', `${supPart} 누락·불일치 ${res.exportedCount}건 재업로드 TXT 다운로드 (${filename})`);
       saveStateToStorage();
       showToast(`${filename} 파일이 다운로드되었습니다. 바로 SAP에 업로드하세요!`);
+    },
+    copyFilteredReuploadSapTsv() {
+      const ws = getWorkspace();
+      const targets = getFilteredVerificationItems(ws)
+        .filter(it => it.needsReprocess && it.shouldBe)
+        .map(it => it.shouldBe);
+      if (targets.length === 0) {
+        showToast('SAP에 재업로드할 누락·불일치 대상이 없습니다.', 'warning');
+        return;
+      }
+      const res = E.erpFormatter.generateErpTsv(targets, 'ALL');
+      if (!res || res.exportedCount === 0) {
+        showToast('SAP 규격으로 출력 가능한 항목이 없습니다.', 'warning');
+        return;
+      }
+      copyTextSafe(res.tsvText, `SAP 재업로드 대상 ${res.exportedCount.toLocaleString()}건이 클립보드에 복사되었습니다.`);
     },
     downloadFilteredVerifyErrorsCsv() {
       const p = getActiveProject();
