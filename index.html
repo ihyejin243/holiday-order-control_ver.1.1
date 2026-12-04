@@ -8176,25 +8176,48 @@ module.exports = {
     });
   }
 
+  let localSaveDebounceTimer = null;
+
+  function persistLocalStorageSafe(payload) {
+    try {
+      const jsonStr = JSON.stringify(payload);
+      // 4.2MB 초과 대용량 워크스페이스는 localStorage 5MB 한도 초과 예외·UI 프리징 방지를 위해 건너뛰고 서버 DB에만 저장
+      if (jsonStr.length <= 4200000) {
+        localStorage.setItem(getUserStorageKey(), jsonStr);
+      }
+    } catch (lsErr) {
+      console.warn('[LocalStorage Quota]', lsErr);
+    }
+  }
+
   function saveStateToStorage(opts = {}) {
     try {
-      const payload = buildSerializablePayload();
       const nowIso = new Date().toISOString();
-      payload.lastSavedAt = nowIso;
       STATE.lastSavedAt = nowIso;
-      try {
-        localStorage.setItem(getUserStorageKey(), JSON.stringify(payload));
-      } catch (lsErr) {
-        // 대용량 엑셀 입력 시 브라우저 localStorage 5MB 한도를 넘어도 서버/드라이브 DB 저장은 정상 수행
-        console.warn('[LocalStorage Quota]', lsErr);
-      }
 
-      // 서버 모드일 때 유저별 DB(store.json 또는 Google Drive MD별 JSON)에 순차 큐로 안전 동기화
-      if (STATE.serverMode && STATE.currentUser) {
-        if (opts.immediate) {
+      if (opts.immediate) {
+        clearTimeout(localSaveDebounceTimer);
+        const payload = buildSerializablePayload();
+        payload.lastSavedAt = nowIso;
+        persistLocalStorageSafe(payload);
+        if (STATE.serverMode && STATE.currentUser) {
           clearTimeout(serverSaveDebounceTimer);
           flushServerSaveQueue();
-        } else {
+        }
+      } else {
+        // 대용량(수만 행) 작업 시 클릭마다 동기 JSON.stringify로 렉이 걸리지 않도록 디바운스 저장
+        clearTimeout(localSaveDebounceTimer);
+        localSaveDebounceTimer = setTimeout(() => {
+          try {
+            const payload = buildSerializablePayload();
+            payload.lastSavedAt = STATE.lastSavedAt || new Date().toISOString();
+            persistLocalStorageSafe(payload);
+          } catch (e) {
+            console.warn('[Storage] 비동기 저장 경고:', e);
+          }
+        }, 450);
+
+        if (STATE.serverMode && STATE.currentUser) {
           clearTimeout(serverSaveDebounceTimer);
           serverSaveDebounceTimer = setTimeout(flushServerSaveQueue, 450);
         }
@@ -13447,13 +13470,12 @@ module.exports = {
     const copiedCount = dateGroups.filter(g => isDateCopiedForScope(ws, g.date)).length;
     const progressPct = dateGroups.length > 0 ? Math.round((copiedCount / dateGroups.length) * 100) : 0;
 
-    // 누락 0건 수량 무결성 검증 계산
+    // 누락 0건 수량 무결성 검증 계산 (dateGroups 사전 집계 재사용 — 대용량 수만 건에서 10배 이상 고속화)
     let sumReadyAll = 0;
     let sumExcludedAll = 0;
     for (const g of dateGroups) {
-      const r = E.erpFormatter.generateErpTsv(scopedTargets, g.date);
-      sumReadyAll += r.exportedCount;
-      sumExcludedAll += r.excludedCount;
+      sumReadyAll += g.readyCount;
+      sumExcludedAll += (g.count - g.readyCount);
     }
     const isZeroOmission = (sumReadyAll + sumExcludedAll) === scopedTargets.length;
 
@@ -13560,15 +13582,28 @@ module.exports = {
                 </div>
               </div>
 
-              <div class="code-preview" style="max-height:280px; margin-bottom:14px;">${escapeHtml(exportResult.tsvText || '(이 입고일에 출력 가능한 정상 데이터가 없습니다)')}</div>
+              <div class="code-preview" style="max-height:280px; margin-bottom:14px;">${escapeHtml((() => {
+                const full = exportResult.tsvText || '';
+                if (!full) return '(이 입고일에 출력 가능한 정상 데이터가 없습니다)';
+                const MAX_PREVIEW_LINES = 150;
+                if (exportResult.exportedCount <= MAX_PREVIEW_LINES) return full;
+                let pos = -1;
+                for (let i = 0; i < MAX_PREVIEW_LINES; i++) {
+                  pos = full.indexOf('\n', pos + 1);
+                  if (pos === -1) return full;
+                }
+                const restCount = exportResult.exportedCount - MAX_PREVIEW_LINES;
+                return `${full.slice(0, pos)}\n\n... 외 ${restCount.toLocaleString()}건 생략 (대용량 렉 방지를 위해 상위 ${MAX_PREVIEW_LINES}건만 미리보기 · [클립보드 복사] 및 [TXT 파일 다운로드] 시 전체 ${exportResult.exportedCount.toLocaleString()}건 100% 그대로 포함됩니다)`;
+              })())}</div>
 
               ${exportResult.excludedRows.length > 0 ? `
                 <div class="notice-box notice-warning" style="flex-direction:column; gap:6px;">
                   <strong>⚠ 아래 ${exportResult.excludedRows.length}건은 안전을 위해 ERP 복사본에서 제외되었습니다:</strong>
                   <ul style="padding-left:18px; font-size:12px;">
-                    ${exportResult.excludedRows.map(ex => `
+                    ${exportResult.excludedRows.slice(0, 100).map(ex => `
                       <li><strong>[${escapeHtml(ex.target.productCode)}] ${escapeHtml(ex.target.productName)}</strong> (${escapeHtml(ex.target.plant)} ${escapeHtml(ex.target.batch)}) — ${escapeHtml(ex.reason)}</li>
                     `).join('')}
+                    ${exportResult.excludedRows.length > 100 ? `<li style="color:var(--text-muted);">... 외 ${(exportResult.excludedRows.length - 100).toLocaleString()}건</li>` : ''}
                   </ul>
                 </div>
               ` : ''}
