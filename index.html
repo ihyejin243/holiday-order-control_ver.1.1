@@ -9892,13 +9892,19 @@ module.exports = {
         .sort(([a], [b]) => a.localeCompare(b));
       const s1Done = Boolean(s.noControlNeeded || directEntries.length > 0 || (s.holidayDates || []).length > 0);
       const comp = ws.supplierComputed && ws.supplierComputed[code];
-      const hasOwnComp = Boolean(comp && ((comp.parsedA && comp.parsedA.rows && comp.parsedA.rows.length) || (comp.parsedB && comp.parsedB.rows && comp.parsedB.rows.length) || (comp.parsedC && comp.parsedC.rows && comp.parsedC.rows.length)));
-      const srcA = hasOwnComp ? comp.parsedA : ws.parsedA;
-      const srcB = hasOwnComp ? comp.parsedB : ws.parsedB;
-      const srcC = hasOwnComp ? comp.parsedC : ws.parsedC;
-      const inpRows = (srcA && srcA.rows ? srcA.rows.length : 0) + (srcB && srcB.rows ? srcB.rows.length : 0) + (srcC && srcC.rows ? srcC.rows.length : 0);
+      const ownA = (comp && comp.parsedA && comp.parsedA.rows) ? comp.parsedA.rows.length : 0;
+      const ownB = (comp && comp.parsedB && comp.parsedB.rows) ? comp.parsedB.rows.length : 0;
+      const ownC = (comp && comp.parsedC && comp.parsedC.rows) ? comp.parsedC.rows.length : 0;
+      const ownRows = ownA + ownB + ownC;
+      const sharedComp = ws.supplierComputed && ws.supplierComputed.__SHARED__;
+      const sharedMatched = (!ownRows && sharedComp && sharedComp.matchSummary && Array.isArray(sharedComp.matchSummary.results))
+        ? sharedComp.matchSummary.results.filter(r => r.matchedSupplierCode === code)
+        : [];
+      const inpRows = ownRows > 0 ? ownRows : sharedMatched.length;
       const s2Done = Boolean(s.noControlNeeded || inpRows > 0);
-      const mSum = (hasOwnComp && comp.matchSummary) ? comp.matchSummary : ws.matchSummary;
+      const mSum = (comp && comp.matchSummary)
+        ? comp.matchSummary
+        : (sharedMatched.length > 0 ? buildMatchSummaryFromResults(sharedMatched) : null);
       const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
       const s3Done = Boolean(s.noControlNeeded || (s2Done && mSum && matchIssues === 0));
       const supTargets = (ws.calculatedTargets || []).filter(t => t.supplierCode === code);
@@ -10049,13 +10055,19 @@ module.exports = {
         .filter(([dt, r]) => r && r.mode && r.mode !== 'EXCLUDE' && !(E.controlEngine.isSunday && E.controlEngine.isSunday(dt)) && isDateWithinControlPeriod(project, dt));
       const s1 = Boolean(s.noControlNeeded || directEntries.length > 0 || (s.holidayDates || []).length > 0);
       const comp = ws.supplierComputed && ws.supplierComputed[code];
-      const hasOwnComp = Boolean(comp && ((comp.parsedA && comp.parsedA.rows && comp.parsedA.rows.length) || (comp.parsedB && comp.parsedB.rows && comp.parsedB.rows.length) || (comp.parsedC && comp.parsedC.rows && comp.parsedC.rows.length)));
-      const srcA = hasOwnComp ? comp.parsedA : ws.parsedA;
-      const srcB = hasOwnComp ? comp.parsedB : ws.parsedB;
-      const srcC = hasOwnComp ? comp.parsedC : ws.parsedC;
-      const inpRows = (srcA && srcA.rows ? srcA.rows.length : 0) + (srcB && srcB.rows ? srcB.rows.length : 0) + (srcC && srcC.rows ? srcC.rows.length : 0);
+      const ownA = (comp && comp.parsedA && comp.parsedA.rows) ? comp.parsedA.rows.length : 0;
+      const ownB = (comp && comp.parsedB && comp.parsedB.rows) ? comp.parsedB.rows.length : 0;
+      const ownC = (comp && comp.parsedC && comp.parsedC.rows) ? comp.parsedC.rows.length : 0;
+      const ownRows = ownA + ownB + ownC;
+      const sharedComp = ws.supplierComputed && ws.supplierComputed.__SHARED__;
+      const sharedMatched = (!ownRows && sharedComp && sharedComp.matchSummary && Array.isArray(sharedComp.matchSummary.results))
+        ? sharedComp.matchSummary.results.filter(r => r.matchedSupplierCode === code)
+        : [];
+      const inpRows = ownRows > 0 ? ownRows : sharedMatched.length;
       const s2 = Boolean(s.noControlNeeded || inpRows > 0);
-      const mSum = (hasOwnComp && comp.matchSummary) ? comp.matchSummary : ws.matchSummary;
+      const mSum = (comp && comp.matchSummary)
+        ? comp.matchSummary
+        : (sharedMatched.length > 0 ? buildMatchSummaryFromResults(sharedMatched) : null);
       const matchIssues = mSum ? ((mSum.failedCount || 0) + (mSum.reviewCount || 0)) : 0;
       const s3 = Boolean(s.noControlNeeded || (s2 && mSum && matchIssues === 0));
       const supTargets = (ws.calculatedTargets || []).filter(t => t.supplierCode === code);
@@ -10115,8 +10127,8 @@ module.exports = {
             <!-- 1~6단계 체크리스트 -->
             <div style="display:flex; flex-direction:column; gap:5px;">
               ${renderChecklistRow('1', '협력사 휴무일 설정', s1State, 'project', scopeCfg ? (scopeCfg.noControlNeeded ? '해당없음' : (s1State === 'done' ? '일정 설정됨' : '미설정')) : `${validSups.length}곳`)}
-              ${renderChecklistRow('2', 'ERP 엑셀 입력', s2State, 'input', curStat ? `${curStat.inpRows}행 입력됨` : `A:${ws.parsedA.rows.length} / B:${ws.parsedB.rows.length}`)}
-              ${renderChecklistRow('3', '협력사 매칭 확인', s3State, 'matching', curStat ? (curStat.matchIssues > 0 ? `확인필요 ${curStat.matchIssues}건` : (curStat.s2 ? '매칭 완료' : '입력 대기')) : '자동 수행')}
+              ${renderChecklistRow('2', 'ERP 엑셀 입력', s2State, 'input', curStat ? (scopeCfg && scopeCfg.noControlNeeded ? '해당없음' : (curStat.inpRows > 0 ? `${curStat.inpRows}행 입력됨` : '미입력')) : `A:${ws.parsedA.rows.length} / B:${ws.parsedB.rows.length}`)}
+              ${renderChecklistRow('3', '협력사 매칭 확인', s3State, 'matching', curStat ? (scopeCfg && scopeCfg.noControlNeeded ? '해당없음' : (curStat.matchIssues > 0 ? `확인필요 ${curStat.matchIssues}건` : (curStat.s2 ? '매칭 완료' : '입력 대기'))) : '자동 수행')}
               ${renderChecklistRow('4', '입고통제 · 선마감 검토', s4State, 'review', `${curStat ? curStat.targetsCount : targets.length}건 산출`)}
               ${renderChecklistRow('5', 'ERP 입력 복사', s5State, 'export', curStat ? `${curStat.copiedCnt}/${curStat.totalDates}일 복사` : `${steps.counts.copiedCount}/${steps.counts.totalDates}일`)}
               ${renderChecklistRow('6', '내 아카이브 · SAP 대조', steps.verification, 'archive', vSum ? `${vSum.completionRate}% 검증` : '반영 후 대조')}
@@ -11505,13 +11517,18 @@ module.exports = {
         </div>
       </div>
 
-      ${renderStepFooter({
-        prevTab: 'project',
-        prevLabel: '1단계: 프로젝트·휴무일',
-        hint: ws.matchSummary ? `A+B MECE 통합 완료 (고유 ${ws.matchSummary.totalCount}건). 다음 단계에서 협력사 매칭 결과를 확인하세요.` : 'A 또는 B영역 엑셀을 붙여넣어 주세요.',
-        nextTab: 'matching',
-        nextLabel: '3단계: 협력사 매칭·C영역'
-      })}
+      ${(() => {
+        const scopedMs = getScopedMatchSummary(ws);
+        return renderStepFooter({
+          prevTab: 'project',
+          prevLabel: '1단계: 프로젝트·휴무일',
+          hint: (scopedMs && scopedMs.totalCount > 0)
+            ? `A+B MECE 통합 완료 (고유 ${scopedMs.totalCount}건). 다음 단계에서 협력사 매칭 결과를 확인하세요.`
+            : 'A 또는 B영역 엑셀을 붙여넣어 주세요.',
+          nextTab: 'matching',
+          nextLabel: '3단계: 협력사 매칭·C영역'
+        });
+      })()}
     `;
   }
 
