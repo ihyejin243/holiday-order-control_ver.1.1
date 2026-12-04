@@ -8939,6 +8939,17 @@ module.exports = {
       .replace(/'/g, '&#39;');
   }
 
+  // onclick="fn('${escapeJsAttr(str)}')" 내부에서 작은따옴표(') · 역슬래시(\) · 줄바꿈 안전 이스케이프
+  function escapeJsAttr(str) {
+    if (str === null || str === undefined) return '';
+    return escapeHtml(
+      String(str)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/[\r\n]+/g, ' ')
+    );
+  }
+
   function formatDateTime(iso) {
     if (!iso) return '-';
     try {
@@ -9276,8 +9287,8 @@ module.exports = {
     const project = getActiveProject();
     const ws = getWorkspace();
 
-    // 2단계(엑셀 입력) -> 3단계(협력사 매칭) 이동 시 A·B·C 입력 건수 및 누락 여부 점검 팝업
-    if (prevTab === 'input' && tabId === 'matching' && !opts.skipStep2Check && project && ws) {
+    // 2단계(엑셀 입력) -> 3단계(협력사 매칭) 이동 시 A·B·C 입력 건수 및 누락 여부 점검 팝업 (조회 전용 모드로 단순 열람 중일 때는 생략)
+    if (prevTab === 'input' && tabId === 'matching' && !opts.skipStep2Check && project && ws && !isStepReadOnly(ws, 'input')) {
       flushCurrentTabBeforeLeave();
       const pA = getScopedParsedArea(ws, 'A') || emptyParsed();
       const pB = getScopedParsedArea(ws, 'B') || emptyParsed();
@@ -10173,7 +10184,7 @@ module.exports = {
                   <div style="font-size:13.5px; font-weight:700; color:var(--text-main);">프로젝트 기본 정보 · 기간 설정</div>
                   <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button type="button" class="btn btn-primary btn-sm" onclick="app.saveAndCloseProjectBasicInfo()">저장 후 닫기</button>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="app.toggleProjectBasicInfo(false)">닫기</button>
+                    <button type="button" data-readonly-safe="true" class="btn btn-secondary btn-sm" onclick="app.toggleProjectBasicInfo(false)">닫기</button>
                   </div>
                 </div>
                 <div class="grid-4" style="margin-bottom:12px;">
@@ -10412,7 +10423,7 @@ module.exports = {
                 ${filteredDisc.length > 0 ? filteredDisc.map(sup => {
                   const added = configuredSet.has(sup.supplierCode);
                   return `
-                    <span class="chip chip-clickable ${added ? 'added' : ''}" onclick="app.quickAddSupplier('${escapeHtml(sup.supplierCode)}', '${escapeHtml(sup.supplierName)}')">
+                    <span class="chip chip-clickable ${added ? 'added' : ''}" onclick="app.quickAddSupplier('${escapeJsAttr(sup.supplierCode)}', '${escapeJsAttr(sup.supplierName)}')">
                       ${added ? '✓' : '+'} ${escapeHtml(sup.supplierName)} (${escapeHtml(sup.supplierCode)}) · ${sup.rowCount}건
                     </span>
                   `;
@@ -10813,7 +10824,7 @@ module.exports = {
                       <td>${item.rowCount}행 <small style="color:var(--text-muted);">(${item.plantCount}센터)</small></td>
                       <td>
                         <div style="display:flex; gap:5px;">
-                          <button type="button" class="btn btn-soft btn-sm" style="padding:4px 8px; font-size:11.5px;" onclick="app.includeSimilarPartialItem('${safeCode}', '${escapeHtml(item.productCode)}', '${escapeHtml(item.productName)}')">+ 리스트 추가</button>
+                          <button type="button" class="btn btn-soft btn-sm" style="padding:4px 8px; font-size:11.5px;" onclick="app.includeSimilarPartialItem('${escapeJsAttr(code)}', '${escapeJsAttr(item.productCode)}', '${escapeJsAttr(item.productName)}')">+ 리스트 추가</button>
                           <button type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px; font-size:11.5px;" onclick="app.dismissSimilarPartialItem('${safeCode}', '${escapeHtml(item.productCode)}')">제외 확인</button>
                         </div>
                       </td>
@@ -16339,7 +16350,7 @@ module.exports = {
     const onclickAttr = (el.getAttribute && el.getAttribute('onclick')) || '';
     const onchangeAttr = (el.getAttribute && el.getAttribute('onchange')) || '';
     const oninputAttr = (el.getAttribute && el.getAttribute('oninput')) || '';
-    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|selectSidebarSupplier|toggleChecklistSidebar|jumpMatchingFilter|downloadMatrixExcel|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
+    const safeFnRe = /^app\.(switchTab|setSupplierScope|stepSupplierScope|openSupplierStep|selectSidebarSupplier|toggleChecklistSidebar|toggleProjectBasicInfo|jumpMatchingFilter|downloadMatrixExcel|setInputArea|setInputCViewMode|setMatchingSubTab|setMatchingFilter|setMatchingPage|setMatchingPageSize|setReviewViewMode|setMatrixPageSize|setReviewPageSize|shiftMatrixStart|setMatrixDays|toggleColumnGuide|toggleSmartAudit|openRulesModal|openGuideModal|toggleInputShowAll|toggleInputOnlyErrors|download|resetProjectSupplierFilter|resetMatchingFilters|resetTargetFilters|resetMatrixFilters|setTargetFilter|setMatrixFilter|setAreaCFilter|setProjectSupplierFilter|setInputCFilter|setDiscoveredSupplierSearch|openNoticeModal)\b/;
     if (onclickAttr && safeFnRe.test(onclickAttr.trim())) return true;
     if (onchangeAttr && safeFnRe.test(onchangeAttr.trim())) return true;
     if (oninputAttr && safeFnRe.test(oninputAttr.trim())) return true;
