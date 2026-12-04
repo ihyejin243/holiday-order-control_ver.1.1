@@ -1744,7 +1744,7 @@ th.col-sticky-1, th.col-sticky-2 {
   }
 }
 
-  </style>
+</style>
 </head>
 <body>
   <div id="app-root">
@@ -1753,7 +1753,10 @@ th.col-sticky-1, th.col-sticky-2 {
       <div style="font-size:13.5px;">작업 공간을 불러오는 중입니다</div>
     </div>
   </div>
+
   <div id="toast-container" class="toast-container"></div>
+
+  <!-- Firebase Realtime DB 클라우드 연결 (미설정 시 로컬 서버/오프라인 모드 자동 폴백) -->
   <script>
 /**
  * Firebase Realtime Database 연결 설정 (GitHub Pages 배포용)
@@ -1772,7 +1775,7 @@ window.__HOC_FIREBASE_CONFIG__ = {
   databaseURL: 'https://holidaycontrol-844b9-default-rtdb.asia-southeast1.firebasedatabase.app'
 };
 
-  </script>
+</script>
   <script>
 /**
  * 휴일 수발주 통제 관리 시스템 - Firebase Realtime Database REST API 브릿지
@@ -2810,7 +2813,8 @@ window.__HOC_FIREBASE_CONFIG__ = {
   };
 })();
 
-  </script>
+</script>
+  <!-- 핵심 계산·검증 엔진 번들 -->
   <script>
 /**
  * 휴일 수발주 통제 관리 시스템 - 브라우저 통합 엔진 번들
@@ -3196,7 +3200,13 @@ const COLUMN_ALIASES = {
   plantName: ['플랜트명', '센터명', '사업장명'],
   batch: ['배치', '배치코드', '차수', '배송차수'],
   productCode: ['상품', '상품코드', '자재코드', '품목코드', '자재'],
-  productName: ['상품명', '품명', '자재명', '품목명'],
+  productName: [
+    '상품명', '품명', '자재명', '품목명',
+    '상품내역', '자재내역', '품목내역', '내역',
+    '상품설명', '자재설명', '품목설명',
+    '상품명칭', '자재명칭', '품목명칭',
+    '상품텍스트', '자재텍스트', '품명규격', '상품명규격'
+  ],
   directDelivery: ['직배송', '직송여부', '직배여부'],
   inventoryType: ['재고구분', '재고타입', '유형', '공급구분'],
   supplierCode: ['공급업체', '공급업체코드', '협력사코드', '업체코드', '협력업체코드', '매입처'],
@@ -3226,6 +3236,9 @@ function resolveFieldKey(headerText) {
         return key;
       }
     }
+  }
+  if (/^(상품명|자재내역|상품내역|품목내역|자재명|품목명)/.test(cleanHeader)) {
+    return 'productName';
   }
   return null;
 }
@@ -3287,6 +3300,8 @@ function parseTsv(rawText, areaType = 'A') {
       if (fieldKey) {
         if (candMap[fieldKey] === undefined) {
           candMap[fieldKey] = colIdx;
+        } else if (fieldKey === 'productCode' && candMap.productName === undefined) {
+          candMap.productName = colIdx;
         }
       } else {
         candUnmapped.push({ index: colIdx, header });
@@ -3315,6 +3330,27 @@ function parseTsv(rawText, areaType = 'A') {
   const rawHeaders = bestRawHeaders;
   const headerMap = bestHeaderMap;
   const unmappedHeaders = bestUnmapped;
+
+  // SAP ALV에서 상품코드 바로 우측 상품명 컬럼 헤더가 비어있는 경우 자동 보정
+  if (headerMap.productName === undefined && headerMap.productCode !== undefined) {
+    const nextCol = headerMap.productCode + 1;
+    const mappedColSet = new Set(Object.values(headerMap));
+    if (nextCol < rawHeaders.length && !mappedColSet.has(nextCol) && rawHeaders[nextCol] === '') {
+      let looksLikeName = false;
+      const sampleEnd = Math.min(lines.length, bestHeaderIdx + 8);
+      for (let s = bestHeaderIdx + 1; s < sampleEnd; s++) {
+        const sc = lines[s].split(delimiter).map(stripCell);
+        const v = sc[nextCol] || '';
+        if (v && (/[가-힣]/.test(v) || (v.length >= 2 && !/^[\d\s\-:.,]+$/.test(v)))) {
+          looksLikeName = true;
+          break;
+        }
+      }
+      if (looksLikeName) {
+        headerMap.productName = nextCol;
+      }
+    }
+  }
 
   // 필수 헤더 검사
   const missingHeaders = [];
@@ -3580,8 +3616,19 @@ function mergeAreasMece(rowsA = [], rowsB = [], rowsCUnique = []) {
     }
   }
 
+  // 동일 상품코드 기준 상품명 사전 구축 (C단독 등 상품명이 비어 있는 행 자동 보완)
+  const productNameByCode = new Map();
+  for (const r of [...rowsB, ...rowsA, ...(rowsCUnique || [])]) {
+    if (r && r.productCode && r.productName && !productNameByCode.has(r.productCode)) {
+      productNameByCode.set(r.productCode, r.productName);
+    }
+  }
+
   const targetEntries = [];
   for (const entry of mergedMap.values()) {
+    if (!entry.row.productName && entry.row.productCode && productNameByCode.has(entry.row.productCode)) {
+      entry.row.productName = productNameByCode.get(entry.row.productCode);
+    }
     const hasA = entry.areas.has('A');
     const hasB = entry.areas.has('B');
     const hasC = entry.areas.has('C');
@@ -3822,6 +3869,7 @@ function matchAllSuppliers(rowsA = [], rowsB = [], manualOverrides = new Map(), 
     return {
       ...base,
       sourceArea: 'C',
+      productName: item.productName || base.productName || '',
       supplierCode: item.supplierCode || base.supplierCode || '',
       supplierName: item.supplierName || base.supplierName || ''
     };
@@ -4013,10 +4061,11 @@ function integrateAreaC(rowsC, options = {}) {
       else cOnlyCount++;
     }
 
+    const bestProductName = (rows.find(r => r.productName && String(r.productName).trim()) || first).productName || '';
     const integratedObj = {
       key,
       productCode: first.productCode,
-      productName: first.productName,
+      productName: bestProductName,
       plant: first.plant,
       plantName: first.plantName,
       batch: first.batch,
@@ -7609,7 +7658,8 @@ module.exports = {
   console.log('[HolidayControlEngine] 전산 엔진 번들 로드 완료.');
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));
 
-  </script>
+</script>
+  <!-- 통합 웹 애플리케이션 -->
   <script>
 /**
  * 휴일 수발주 통제 관리 시스템 v2.0 - MD 친화적 통합 웹 애플리케이션
@@ -17955,8 +18005,11 @@ module.exports = {
       updateSel('mx-sel-supplyType', '전체', facets.supplyTypes, mf.supplyType);
       updateSel('mx-sel-cutoffDay', '전체', facets.cutoffs, mf.cutoffDay);
 
-      const startDate = getEffectiveMatrixStartDate(project, ws);
-      const dateCols = getMatrixDateColumns(startDate, getEffectiveMatrixDays(project));
+      const periodDates = getControlPeriodDateList(project);
+      const isPeriodLocked = periodDates.length > 0;
+      const startDate = isPeriodLocked ? periodDates[0] : getEffectiveMatrixStartDate(project, ws);
+      const effMatrixDays = isPeriodLocked ? periodDates.length : getEffectiveMatrixDays(project);
+      const dateCols = getMatrixDateColumns(startDate, effMatrixDays);
       const filtered = getFilteredMatrixRows(allRows);
       const visible = filtered.slice(0, STATE.matrixPageSize);
       const targetMap = new Map();
@@ -21336,6 +21389,6 @@ module.exports = {
   });
 })();
 
-  </script>
+</script>
 </body>
 </html>
